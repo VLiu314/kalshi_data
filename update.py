@@ -2,6 +2,7 @@
 """Entry point for scheduled and manual runs.
 
     python update.py smoke [--r2] [--count]
+    python update.py find KEYWORD [KEYWORD ...]
 
 Later PRs add: snapshot (daily watchlist), discover (weekly scan), settled, watch (near-close).
 """
@@ -9,7 +10,7 @@ from __future__ import annotations
 
 import sys
 
-COMMANDS = {"smoke": "kdata.smoke"}
+COMMANDS = {"smoke": "kdata.smoke", "find": "kdata.find"}
 
 
 def main(argv: list[str]) -> int:

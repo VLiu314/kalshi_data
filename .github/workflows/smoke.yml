@@ -10,6 +10,10 @@ on:
         description: "page through every open market and count them"
         type: boolean
         default: true
+      find:
+        description: "instead of the smoke test, search series by keyword, e.g. 'doge wti \"view count\"'"
+        required: false
+        default: ""
   pull_request:
     paths:
       - "kdata/**"
@@ -43,7 +47,17 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
 
+      - name: Find series
+        if: github.event.inputs.find != ''
+        env:
+          FIND: ${{ github.event.inputs.find }}
+        run: |
+          set -o pipefail
+          python update.py find --query "$FIND" | tee find.md
+          cat find.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Smoke test
+        if: github.event.inputs.find == ''
         env:
           COUNT: ${{ github.event_name == 'pull_request' || github.event.inputs.count == 'true' }}
         run: |
