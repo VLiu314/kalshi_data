@@ -13,8 +13,8 @@ R2 sync with boto3, retry helpers, offline tests with recorded responses and a m
 | --- | --- | --- |
 | 1 | Scaffold, Kalshi client, fees, R2 connection, CI and smoke test | merged |
 | 2 | Daily watchlist snapshot + orderbooks at 95c+, weekly discovery scan | merged |
-| 3 | Settled markets and results, DuckDB views, checks, failure alerts | this PR |
-| 4 | Near-close watcher (hourly within 48h, every minute in the last hour) | planned |
+| 3 | Settled markets and results, DuckDB views, checks, failure alerts | merged |
+| 4 | Near-close watcher (hourly within 48h, every minute in the last hour) | this PR |
 | 5 | Underlying data per series (WTI, DOGE, YouTube views) | planned |
 
 ## Layout
@@ -34,11 +34,12 @@ kdata/
   db.py       DuckDB views over every table, from R2 or a local copy; `update.py query`
   validate.py snapshot checks (empty, duplicates, prices outside 0-1, missing books, big drops)
   alert.py    SMTP email alerts (same settings as investr_data's 13f_tracker)
+  watch.py    near-close watcher: hourly check, every-minute polls in each market's last hour, alerts
   find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown
 watchlist.toml  the series pulled every day
-update.py     entry point: snapshot | discover | settled | query | find | smoke
-cloudflare/dispatch_worker.js  starts the daily workflow on time
+update.py     entry point: snapshot | discover | settled | watch | query | find | smoke
+cloudflare/dispatch_worker.js  starts the daily and watch workflows on time
 tests/        pytest; fixtures are shaped after Kalshi's documented responses
 ```
 
@@ -81,6 +82,19 @@ nobody bids the other side, so it is ignored. Size at the NO ask is the size of 
 
 To add series, edit `watchlist.toml`. To find tickers, run the **smoke** workflow with `run` set to e.g.
 `find doge "view count"`. For on-time starts, set up `cloudflare/dispatch_worker.js` (steps in the file).
+
+## Near-close watcher and alerts
+
+`.github/workflows/watch.yml` runs hourly at :13. Each run checks the watchlist markets closing within 48 hours.
+If any close within the next two hours, it stays up for an hour and polls them every minute, so two consecutive
+runs cover each market's whole last hour. Polls go to `intraday/dt=YYYY-MM-DD/run-HHMMSS.parquet`.
+
+A market alerts once a day when it meets the `[rules]` in `watchlist.toml` (default: favorite side asking
+0.97-0.99, at least 10 contracts at that ask, closing within 48 hours). Alerts go to whichever is set up:
+
+- **Phone push:** install the ntfy app, subscribe to a hard-to-guess topic name, and add it as the `NTFY_TOPIC`
+  secret. ntfy.sh topics are public to anyone who knows the name, so make it long and random.
+- **Email:** the `SMTP_*` / `EMAIL_TO` secrets below.
 
 ## Querying
 

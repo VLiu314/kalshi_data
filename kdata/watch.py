@@ -187,8 +187,9 @@ def run(c: Client, minutes: float, interval: float, push: bool, clock=lambda: da
     if alerted:
         lines += ["", "Alerts sent:", "", "```", alert_text(df[df["ticker"].isin(alerted)].drop_duplicates("ticker", keep="first")), "```"]
     hs = hits(soon, r)
+    hs = hs[~hs["ticker"].isin(alerted)] if len(hs) else hs
     if len(hs):
-        lines += ["", "Meeting the rules at the hourly check:", "", "```", alert_text(hs), "```"]
+        lines += ["", "Also meeting the rules (already alerted earlier today):", "", "```", alert_text(hs), "```"]
     if push and written:
         upload(written)
     return df, written, lines
