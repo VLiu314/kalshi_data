@@ -88,6 +88,13 @@ jobs:
           python update.py discover --push | tee discover.md
           cat discover.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Underlying prices
+        if: steps.plan.outputs.screen == 'true'
+        run: |
+          set -o pipefail
+          python update.py underlying --push | tee underlying.md
+          cat underlying.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Morning screen
         if: steps.plan.outputs.screen == 'true'
         env:
