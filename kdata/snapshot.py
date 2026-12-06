@@ -33,6 +33,7 @@ log = logging.getLogger("snapshot")
 NY = ZoneInfo("America/New_York")
 BOOK_MIN = 0.95      # pull full orderbooks at or above this favorite-side ask
 SETUP_MIN = 0.97     # what counts as a 97c+ setup in the summaries
+DISCOVER_HOURS = 14 * 24   # discovery summary ranks setups closing within this window
 EXCLUDE_CATEGORIES = {"Sports"}
 
 
@@ -155,12 +156,14 @@ def discover(c: Client, dt: str, now: datetime) -> tuple[list[str], list[str]]:
     lines = [f"# Discovery scan {dt}", "",
              f"{len(rows):,} open markets outside the watchlist (no combos, no sports); {len(df):,} at 97-99c "
              f"with size. {c.calls} API calls.", ""]
-    if len(df):
-        g = (df.groupby("series_ticker")
+    soon = df[df["hours_to_close"] <= DISCOVER_HOURS] if len(df) else df
+    if len(soon):
+        g = (soon.groupby("series_ticker")
                .agg(markets=("ticker", "size"), contracts_at_ask=("fav_ask_size", "sum"),
                     median_hours=("hours_to_close", "median"), category=("category", "first"))
                .sort_values("contracts_at_ask", ascending=False).head(30))
-        lines += ["Top series by contracts available at the ask:", "",
+        lines += [f"Top series closing within {DISCOVER_HOURS // 24} days, by contracts available at the ask "
+                  f"({len(soon):,} markets; all {len(df):,} are in the file):", "",
                   "| series | title | category | markets | contracts at ask | median hours to close |",
                   "| --- | --- | --- | --- | --- | --- |"]
         lines += [f"| {k} | {title.get(k, '')} | {r.category} | {r.markets} | {r.contracts_at_ask:,.0f} | "
