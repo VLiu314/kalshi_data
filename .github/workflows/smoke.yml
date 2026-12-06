@@ -1,0 +1,55 @@
+name: smoke
+
+# Live end-to-end check from GitHub's network: reads Kalshi's public API (cutoff, a page of open
+# markets, orderbooks), optionally counts every open market, and round-trips a test object through
+# the R2 bucket when the R2 secrets are set. The report goes to the job summary.
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "page through every open market and count them"
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - "kdata/**"
+      - ".github/workflows/smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Smoke test
+        env:
+          COUNT: ${{ github.event_name == 'pull_request' || github.event.inputs.count == 'true' }}
+        run: |
+          ARGS=""
+          if [ -n "$R2_BUCKET" ]; then ARGS="$ARGS --r2"; else echo "R2 secrets not set; skipping the bucket check"; fi
+          if [ "$COUNT" = "true" ]; then ARGS="$ARGS --count"; fi
+          set -o pipefail
+          python update.py smoke $ARGS | tee report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"

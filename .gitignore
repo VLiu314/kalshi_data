@@ -1,0 +1,8 @@
+logs/*.log
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+# data/ is a local working copy; the durable copy lives in Cloudflare R2 (kdata/remote.py)
+data/*
+!data/.gitkeep

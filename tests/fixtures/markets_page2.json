@@ -1,0 +1,22 @@
+{
+  "cursor": "",
+  "markets": [
+    {
+      "ticker": "KXDOGEMAX-26DEC31-T0.50",
+      "event_ticker": "KXDOGEMAX-26DEC31",
+      "market_type": "binary",
+      "status": "active",
+      "yes_bid_dollars": "0.0100",
+      "yes_ask_dollars": "0.0200",
+      "no_bid_dollars": "0.9800",
+      "no_ask_dollars": "0.9900",
+      "yes_bid_size_fp": "1000.00",
+      "yes_ask_size_fp": "12.00",
+      "last_price_dollars": "",
+      "volume_fp": "0.00",
+      "volume_24h_fp": "0.00",
+      "open_interest_fp": "0.00",
+      "close_time": "2026-12-31T23:59:00Z"
+    }
+  ]
+}
