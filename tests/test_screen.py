@@ -43,7 +43,7 @@ def test_rules_merge_defaults(env):
 
 def test_screen_flags_liquid_markets_with_depth(env):
     subject, body, n = screen.screen(DT, NOW, use_r2=False)
-    assert n == 2 and subject == "Kalshi screen 2026-12-31: 2 market(s) at 0.97+ with liquidity"
+    assert n == 2 and subject == "Kalshi screen 2026-12-31: 2 watchlist market(s) at 0.97+ with liquidity"
     assert body.index("KXDOGEMAXMON-26DEC31-1") < body.index("KXWTIMAX-26DEC31-T70")   # soonest close first
     assert "T60" not in body and "T50" not in body and "27JAN31" not in body
     # 25 @ 0.97 + 100 @ 0.98 = 122.25, fees 0.02 + 0.07 -> cost 122.34, pays 125 - 122.34
@@ -56,9 +56,9 @@ def test_screen_includes_discovery_and_handles_nothing(env):
     store.write_parquet(pd.DataFrame([row("KXOTHER-26DEC31-A", "yes", 0.98, 40, 20, group=None)]),
                         store.DATA / store.partition("discovery", DT))
     subject, body, n = screen.screen(DT, NOW, use_r2=False)
-    assert n == 2 and "3 market(s)" in subject and "OUTSIDE THE WATCHLIST" in body and "KXOTHER-26DEC31-A" in body
+    assert n == 2 and subject.endswith("(+1 outside)") and "OUTSIDE THE WATCHLIST" in body and "KXOTHER-26DEC31-A" in body
     subject, body, n = screen.screen(DT, NOW + timedelta(days=5), use_r2=False)
-    assert n == 0 and subject.endswith("nothing today") and "nothing meets the rules" in body
+    assert n == 0 and subject == "Kalshi screen 2026-12-31: nothing on the watchlist today" and "nothing meets the rules" in body
 
 
 def test_main_sends_email_and_ntfy(env, monkeypatch):
@@ -67,7 +67,7 @@ def test_main_sends_email_and_ntfy(env, monkeypatch):
     monkeypatch.setattr(screen, "push_ntfy", lambda t, b: pushed.append(t) or True)
     monkeypatch.setattr(screen, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
     assert screen.main([]) == 0
-    assert sent == pushed == ["Kalshi screen 2026-12-31: 2 market(s) at 0.97+ with liquidity"]
+    assert sent == pushed == ["Kalshi screen 2026-12-31: 2 watchlist market(s) at 0.97+ with liquidity"]
 
 
 def test_ntfy_push(monkeypatch):

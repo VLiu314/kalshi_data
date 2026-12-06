@@ -33,6 +33,7 @@ from .snapshot import NY, today_ny, upload
 
 log = logging.getLogger("screen")
 
+DISCOVERY_TOP = 15   # discovery markets shown in the email, by payoff at the ask
 DEFAULT_RULES = {"ask_min": 0.97, "ask_max": 0.99, "min_contracts": 10, "max_hours_to_close": 48}
 
 
@@ -136,11 +137,16 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
     else:
         lines += ["WATCHLIST: nothing meets the rules today.", ""]
     if len(dh):
-        lines += [f"OUTSIDE THE WATCHLIST (Monday discovery scan): {len(dh)} market(s)", ""] + table(dh.head(30))
-        if len(dh) > 30:
-            lines += [f"...and {len(dh) - 30} more in discovery/dt={dt}/.", ""]
-    n = len(h) + len(dh)
-    subject = f"Kalshi screen {dt}: " + (f"{n} market(s) at {r['ask_min']:.2f}+ with liquidity" if n else "nothing today")
+        top = dh.sort_values("depth_profit", ascending=False).head(DISCOVERY_TOP).sort_values("hours_to_close")
+        lines += [f"OUTSIDE THE WATCHLIST (Monday discovery scan): {len(dh)} market(s); the {len(top)} with the "
+                  f"biggest payoff at the ask:", ""] + table(top)
+        lines += [f"All of them: discovery/dt={dt}/ (query the `discovery` view).", ""]
+    if len(h):
+        subject = f"Kalshi screen {dt}: {len(h)} watchlist market(s) at {r['ask_min']:.2f}+ with liquidity"
+    else:
+        subject = f"Kalshi screen {dt}: nothing on the watchlist today"
+    if len(dh):
+        subject += f" (+{len(dh)} outside)"
     return subject, "\n".join(lines).rstrip() + "\n", len(h)
 
 
