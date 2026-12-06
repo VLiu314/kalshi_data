@@ -11,8 +11,8 @@ R2 sync with boto3, retry helpers, offline tests with recorded responses and a m
 
 | PR | What | State |
 | --- | --- | --- |
-| 1 | Scaffold, Kalshi client, fees, R2 connection, CI and smoke test | this PR |
-| 2 | Daily watchlist snapshot + orderbooks at 95c+, weekly discovery scan | planned |
+| 1 | Scaffold, Kalshi client, fees, R2 connection, CI and smoke test | merged |
+| 2 | Daily watchlist snapshot + orderbooks at 95c+, weekly discovery scan | this PR |
 | 3 | Settled markets and results, DuckDB views, checks, failure alerts | planned |
 | 4 | Near-close watcher (hourly within 48h, every minute in the last hour) | planned |
 | 5 | Underlying data per series (WTI, DOGE, YouTube views) | planned |
@@ -27,8 +27,14 @@ kdata/
   fees.py     taker/maker fee formula from the fee schedule, rounded up to the cent per order
   store.py    paths and atomic Parquet/JSON writes; data/ mirrors the bucket layout
   remote.py   R2 pull/push/ls (only changed files move), plus small byte helpers
+  markets.py  market/orderbook objects -> flat rows; favorite side, ask and size at the ask
+  watchlist.py  loads watchlist.toml (series tickers and/or title patterns)
+  snapshot.py daily watchlist snapshot and weekly discovery scan
+  find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown
-update.py     entry point: python update.py smoke [--r2] [--count]
+watchlist.toml  the series pulled every day
+update.py     entry point: snapshot | discover | find | smoke
+cloudflare/dispatch_worker.js  starts the daily workflow on time
 tests/        pytest; fixtures are shaped after Kalshi's documented responses
 ```
 
@@ -52,12 +58,31 @@ python -m kdata.remote ls
 python -m pytest -q tests               # also needs: pip install pytest "moto[s3]"
 ```
 
+## Daily data
+
+`.github/workflows/daily.yml` runs at 10:47 UTC (5:47 am ET in winter). It writes, in the bucket:
+
+| Path | One row per |
+| --- | --- |
+| `ref/series.parquet` | Kalshi series (category, frequency, fee type and multiplier, settlement sources) |
+| `ref/events/dt=YYYY-MM-DD/part.parquet` | open event in a watchlist series |
+| `snapshots/markets/dt=YYYY-MM-DD/part.parquet` | open market in a watchlist series: every API field, plus `group`, `fav_side`, `fav_ask`, `fav_ask_size`, `snapshot_ts` |
+| `snapshots/orderbooks/dt=YYYY-MM-DD/part.parquet` | price level of a market whose favorite side asks 95c+: `ticker`, `side` (of the bid), `price`, `contracts`, `rank` |
+| `discovery/dt=YYYY-MM-DD/part.parquet` | (Mondays) market outside the watchlist, not a combo or sports, asking 97-99c with size |
+
+`dt` is the New York date. The favorite side is the side with the higher tradable ask; an ask of 1.00 only means
+nobody bids the other side, so it is ignored. Size at the NO ask is the size of the best YES bid.
+
+To add series, edit `watchlist.toml`. To find tickers, run the **smoke** workflow with `run` set to e.g.
+`find doge "view count"`. For on-time starts, set up `cloudflare/dispatch_worker.js` (steps in the file).
+
 ## Kalshi API notes
 
 - Base URL `https://api.elections.kalshi.com/trade-api/v2` serves every category, not just elections.
 - `GET /markets` returns up to 1,000 per page and carries the best bid, best ask and size at the top of the book, so
   candidate screening needs no orderbook calls. It cannot filter by price.
-- `GET /markets/orderbooks` takes up to 100 tickers. Books list bids only.
+- `GET /markets/orderbooks` takes up to 100 tickers as a repeated `tickers` key (a comma-joined list returns only
+  the first book). Books list bids only.
 - Markets settled before `GET /historical/cutoff`'s `market_settled_ts` are only in `/historical/markets`.
 - Authenticated traffic is metered in tokens (Basic: 200 read tokens/s, about 20 requests/s). Anonymous limits are not
   published, so the client throttles itself to 5 requests/s (`KALSHI_RPS`).

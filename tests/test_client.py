@@ -71,7 +71,7 @@ def test_orderbooks_batches_100_tickers_per_call():
     c, rec = make_client({"orderbooks": [{}] * 100}, {"orderbooks": [{}] * 100}, {"orderbooks": [{}] * 50})
     books = c.orderbooks(f"T{i}" for i in range(250))
     assert len(books) == 250
-    assert [len(p["tickers"].split(",")) for _, p in rec.calls] == [100, 100, 50]
+    assert [len(p["tickers"]) for _, p in rec.calls] == [100, 100, 50]
 
 
 def test_throttle_spaces_requests():
@@ -140,3 +140,23 @@ def test_caller_limit_and_max_pages_are_not_sent_as_wrong_params():
     c, rec = make_client(load("markets_page1.json"))
     list(c.markets(status="open", limit=5, max_pages=1))
     assert rec.calls == [("https://example.test/v2/markets", {"status": "open", "limit": 5})]
+
+
+def test_orderbooks_splits_rejected_batch():
+    class R400:
+        status_code = 400
+
+    calls = []
+
+    def get(url, params=None):
+        calls.append((url, params))
+        if url.endswith("markets/orderbooks") and len(params["tickers"]) > 2:
+            raise requests.HTTPError("400", response=R400())
+        if url.endswith("markets/orderbooks"):
+            return FakeResp({"orderbooks": [{"ticker": t} for t in params["tickers"]]})
+        return FakeResp({"orderbook_fp": {"yes_dollars": [], "no_dollars": []}})
+
+    c = Client(base_url="https://x/v2", rps=1000, get=get, sleep=lambda s: None)
+    books = c.orderbooks(["A", "B", "C", "D", "E"])
+    assert [b["ticker"] for b in books] == ["A", "B", "C", "D", "E"]
+    assert calls[0][1]["tickers"] == ["A", "B", "C", "D", "E"]

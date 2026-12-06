@@ -44,10 +44,3 @@ def test_smoke_r2_missing_secrets_fails(monkeypatch, capsys):
     assert smoke.main(["--r2"]) == 1
     assert "Skipped: missing R2 settings" in capsys.readouterr().out
 
-
-def test_favorite_ask_ignores_one_dollar_asks_and_empty_size():
-    assert smoke.favorite_ask({"yes_ask_dollars": 0.97, "yes_ask_size_fp": 40}) == 0.97
-    assert smoke.favorite_ask({"yes_ask_dollars": 0.97, "yes_ask_size_fp": 0}) is None
-    assert smoke.favorite_ask({"no_ask_dollars": 1.0, "yes_bid_size_fp": 0}) is None
-    assert smoke.favorite_ask({"yes_ask_dollars": 0.5, "yes_ask_size_fp": 9, "no_ask_dollars": 0.98,
-                               "yes_bid_size_fp": 5}) == 0.98

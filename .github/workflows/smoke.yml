@@ -10,6 +10,10 @@ on:
         description: "page through every open market and count them"
         type: boolean
         default: true
+      run:
+        description: "instead of the smoke test, run update.py with these args (nothing is uploaded unless you add --push), e.g. 'find doge wti' or 'snapshot'"
+        required: false
+        default: ""
   pull_request:
     paths:
       - "kdata/**"
@@ -19,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: smoke-${{ github.ref }}
+  group: smoke-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'pr' }}
   cancel-in-progress: true
 
 jobs:
@@ -43,7 +47,17 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
 
+      - name: Run a command
+        if: github.event.inputs.run != ''
+        env:
+          RUN: ${{ github.event.inputs.run }}
+        run: |
+          set -o pipefail
+          python -c 'import shlex, sys, os, update; sys.exit(update.main(shlex.split(os.environ["RUN"])))' | tee out.md
+          cat out.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Smoke test
+        if: github.event.inputs.run == ''
         env:
           COUNT: ${{ github.event_name == 'pull_request' || github.event.inputs.count == 'true' }}
         run: |

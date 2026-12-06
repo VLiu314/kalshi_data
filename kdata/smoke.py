@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from . import remote
 from .client import Client, best_asks, parse_record
+from .markets import favorite_ask
 
 log = logging.getLogger("smoke")
 
@@ -25,16 +26,6 @@ def _ts(v) -> str:
     if isinstance(v, (int, float)):
         return datetime.fromtimestamp(v, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     return str(v)
-
-
-def favorite_ask(m: dict, lo: float = 0.97) -> float | None:
-    """The side's ask if it is in [lo, 0.99] with size behind it. An ask of 1.00 only means nobody bids the
-    other side, so it is not a tradable 97c+ setup. NO ask size = YES bid size (same resting orders)."""
-    for ask, size in ((m.get("yes_ask_dollars"), m.get("yes_ask_size_fp")),
-                      (m.get("no_ask_dollars"), m.get("yes_bid_size_fp"))):
-        if ask is not None and lo <= ask < 1.0 and (size or 0) > 0:
-            return ask
-    return None
 
 
 def kalshi_section(c: Client, lines: list[str]) -> None:
@@ -52,7 +43,7 @@ def kalshi_section(c: Client, lines: list[str]) -> None:
         t = sample[0]["ticker"]
         book = c.orderbook(t)
         lines += ["", f"Orderbook for `{t}` (best asks derived from bids): {best_asks(book)}"]
-        raw = c.get("markets/orderbooks", {"tickers": ",".join(m["ticker"] for m in sample)})
+        raw = c.get("markets/orderbooks", {"tickers": [m["ticker"] for m in sample]})
         first = next(iter(raw.get("orderbooks") or []), None)
         lines.append(f"Batched orderbooks: response keys {sorted(raw)}, {len(raw.get('orderbooks') or [])} books "
                      f"for {len(sample)} tickers; first book keys {sorted(first) if isinstance(first, dict) else first}.")
