@@ -43,7 +43,7 @@ def kalshi_section(c: Client, lines: list[str]) -> None:
         t = sample[0]["ticker"]
         book = c.orderbook(t)
         lines += ["", f"Orderbook for `{t}` (best asks derived from bids): {best_asks(book)}"]
-        raw = c.get("markets/orderbooks", {"tickers": ",".join(m["ticker"] for m in sample)})
+        raw = c.get("markets/orderbooks", {"tickers": [m["ticker"] for m in sample]})
         first = next(iter(raw.get("orderbooks") or []), None)
         lines.append(f"Batched orderbooks: response keys {sorted(raw)}, {len(raw.get('orderbooks') or [])} books "
                      f"for {len(sample)} tickers; first book keys {sorted(first) if isinstance(first, dict) else first}.")

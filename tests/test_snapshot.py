@@ -52,7 +52,7 @@ def fake_get(url, params=None):
     if url.endswith("markets/orderbooks"):
         return Resp({"orderbooks": [{"ticker": t, "orderbook_fp": {"yes_dollars": [["0.0200", "500.00"]],
                                                                    "no_dollars": [["0.0100", "7.00"]]}}
-                                    for t in params["tickers"].split(",")]})
+                                    for t in params["tickers"]]})
     raise AssertionError(url)
 
 

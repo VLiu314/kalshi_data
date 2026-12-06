@@ -20,6 +20,8 @@ import os
 import time
 from collections.abc import Iterable, Iterator
 
+import requests
+
 from . import http
 
 log = logging.getLogger(__name__)
@@ -114,13 +116,29 @@ class Client:
     def orderbook(self, ticker: str, depth: int | None = None) -> dict:
         return self.get(f"markets/{ticker}/orderbook", {"depth": depth})
 
-    def orderbooks(self, tickers: Iterable[str]) -> list[dict]:
+    def orderbooks(self, tickers: Iterable[str], batch: int = MAX_ORDERBOOKS) -> list[dict]:
+        """Books for many tickers. `tickers` goes as a repeated query key (tickers=A&tickers=B); a batch the API
+        rejects with 400 is split in half and retried, down to single tickers (which fall back to the
+        one-market endpoint)."""
         tickers = list(tickers)
         out: list[dict] = []
-        for i in range(0, len(tickers), MAX_ORDERBOOKS):
-            body = self.get("markets/orderbooks", {"tickers": ",".join(tickers[i:i + MAX_ORDERBOOKS])})
-            out.extend(body.get("orderbooks") or [])
+        for i in range(0, len(tickers), batch):
+            out.extend(self._orderbook_batch(tickers[i:i + batch]))
         return out
+
+    def _orderbook_batch(self, chunk: list[str]) -> list[dict]:
+        if len(chunk) == 1:
+            book = self.orderbook(chunk[0])
+            return [{"ticker": chunk[0], **book}]
+        try:
+            body = self.get("markets/orderbooks", {"tickers": chunk})
+        except requests.HTTPError as e:
+            if getattr(e.response, "status_code", None) != 400:
+                raise
+            log.warning("orderbooks batch of %d rejected (400); splitting", len(chunk))
+            mid = len(chunk) // 2
+            return self._orderbook_batch(chunk[:mid]) + self._orderbook_batch(chunk[mid:])
+        return body.get("orderbooks") or []
 
 
 # ---- orderbook helpers ----
