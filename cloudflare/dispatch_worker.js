@@ -6,12 +6,10 @@
 //   1. Paste this file as the worker code and deploy.
 //   2. Settings -> Variables and Secrets: add secret GITHUB_TOKEN = a fine-grained GitHub token
 //      limited to VLiu314/kalshi_data, with "Actions: Read and write" permission.
-//   3. Settings -> Triggers -> Cron Triggers: add "47 10 * * *" (daily snapshot) and "13 * * * *"
-//      (hourly near-close watcher). Each cron starts the workflow mapped to it in WORKFLOWS below.
+//   3. Settings -> Triggers -> Cron Triggers: add "47 10 * * *" (daily snapshot + morning screen email).
 // Optional variables: REPO (default VLiu314/kalshi_data), REF (default main).
-// The daily workflow skips if today's snapshot is already in R2, so the GitHub crons can stay as a backup.
-// The watch workflow queues behind a running one, so a duplicate start only adds one short check.
-const WORKFLOWS = { "47 10 * * *": "daily.yml", "13 * * * *": "watch.yml" };
+// The daily workflow skips if today's snapshot and screen are already done, so the GitHub cron can stay as a backup.
+const WORKFLOWS = { "47 10 * * *": "daily.yml" };
 
 export default {
   async scheduled(event, env, ctx) {

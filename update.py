@@ -4,7 +4,7 @@
     python update.py snapshot [--push] [--force]   # daily: watchlist series + orderbooks at 95c+
     python update.py discover [--push]             # weekly: 97c+ setups outside the watchlist
     python update.py settled [--push]              # weekly: settled markets and results in watchlist series
-    python update.py watch [--push]                # hourly: markets closing within 48h; polls each one's last hour
+    python update.py screen [--push]               # daily, after snapshot: email the 97c+ markets to watch today
     python update.py query "SQL" [--local]         # SQL over the R2 tables (views: see kdata/db.py)
     python update.py find KEYWORD [KEYWORD ...]    # search series to add to watchlist.toml
     python update.py smoke [--r2] [--count]        # live check of Kalshi and R2
@@ -20,7 +20,7 @@ COMMANDS = {
     "snapshot": ("kdata.snapshot", "main"),
     "discover": ("kdata.snapshot", "main_discover"),
     "settled": ("kdata.settled", "main"),
-    "watch": ("kdata.watch", "main"),
+    "screen": ("kdata.screen", "main"),
     "query": ("kdata.db", "main"),
     "find": ("kdata.find", "main"),
     "smoke": ("kdata.smoke", "main"),
