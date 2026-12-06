@@ -7,9 +7,10 @@ low, close, source):
     DOGE  Coinbase Exchange DOGE-USD candles: hourly for the last 35 days, daily for the last 400.
           Kalshi settles on CF Benchmarks' DOGE index (per-minute values, top/bottom 20% trimmed), which
           Coinbase feeds into; Coinbase's raw hourly high/low runs slightly wider than that index.
-    WTI   Daily front-month bars, 2 years: Yahoo Finance CL=F, else Stooq cl.f, else FRED's spot series
-          (DCOILWTICO, a day or two behind). The futures' daily close is the NYMEX front-month settle, which
-          ICE's WTI future (Kalshi's source) tracks.
+    WTI   ICE front-month daily settles taken from Kalshi itself: every settled KXWTI market carries the settle
+          as expiration_value (back to Kalshi's historical cutoff, ~2 months). Today's level is implied from the
+          next open KXWTI event (strike where YES mid crosses 50c). Yahoo CL=F is the fallback (it refuses
+          GitHub's servers most of the time; Stooq and FRED did too).
 
 `annotate(markets, bars, now)` adds to each market: underlying, spot, extreme (the high or low since the
 market opened, for "ever above/below" markets), vol (daily, 60 days), days_left, sd_away (log distance from
@@ -30,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from . import http, store
+from .client import Client, to_float
 from .snapshot import today_ny, upload
 
 log = logging.getLogger("underlying")
@@ -73,31 +75,46 @@ def yahoo(symbol: str, rng: str = "2y", get=http.get) -> pd.DataFrame:
     return df.dropna(subset=["close"]).reset_index(drop=True)
 
 
-STOOQ = "https://stooq.com/q/d/l/"
-FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv"
-
-
-def stooq(symbol: str = "cl.f", get=http.get) -> pd.DataFrame:
-    """Stooq daily CSV (Date,Open,High,Low,Close,Volume); cl.f = NYMEX WTI front month."""
-    r = get(STOOQ, params={"s": symbol, "i": "d"}, headers=BROWSER_UA)
-    df = pd.read_csv(io.StringIO(r.text))
-    if "Close" not in df:
-        raise ValueError(f"stooq returned no data: {r.text[:80]!r}")
-    df = df.rename(columns=str.lower).rename(columns={"date": "ts"})
-    df["ts"] = pd.to_datetime(df["ts"], utc=True)
-    return df[["ts", "open", "high", "low", "close"]].dropna(subset=["close"]).tail(520).reset_index(drop=True)
-
-
-def fred(series: str = "DCOILWTICO", get=http.get) -> pd.DataFrame:
-    """FRED daily CSV (spot WTI at Cushing; a day or two behind the futures settle)."""
-    r = get(FRED, params={"id": series}, headers=BROWSER_UA)
-    df = pd.read_csv(io.StringIO(r.text))
-    df.columns = ["ts", "close"]
-    df["close"] = pd.to_numeric(df["close"], errors="coerce")
-    df["ts"] = pd.to_datetime(df["ts"], utc=True)
-    df = df.dropna(subset=["close"]).tail(520).reset_index(drop=True)
+def kalshi_wti(c, now: datetime) -> pd.DataFrame:
+    """WTI front-month settles straight from Kalshi: each settled KXWTI market carries ICE's settle as
+    expiration_value (one value per trading day). Today's level is implied from the next open KXWTI event:
+    the strike where the YES mid crosses 50c."""
+    rows = {}
+    for m in c.markets(series_ticker="KXWTI", status="settled"):
+        v = to_float(m.get("expiration_value"))
+        if v and m.get("close_time"):
+            rows[m["event_ticker"]] = (m["close_time"], v)
+    df = pd.DataFrame(rows.values(), columns=["ts", "close"])
+    df["ts"] = pd.to_datetime(df["ts"], utc=True).dt.normalize()
+    df = df.drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
+    df["interval"] = "1d"
+    imp = implied_level(list(c.markets(series_ticker="KXWTI", status="open")))
+    if imp is not None:
+        df = pd.concat([df, pd.DataFrame([{"ts": pd.Timestamp(now), "close": imp, "interval": "implied"}])],
+                       ignore_index=True)
     df["open"] = df["high"] = df["low"] = df["close"]
-    return df[["ts", "open", "high", "low", "close"]]
+    return df
+
+
+def implied_level(markets: list[dict]) -> float | None:
+    """Strike where YES mid crosses 0.5 in the soonest "above <strike>" event, interpolated linearly."""
+    ms = [m for m in markets if m.get("strike_type") == "greater" and m.get("floor_strike") is not None]
+    if not ms:
+        return None
+    first = min(m["event_ticker"] for m in ms if m.get("close_time") == min(x.get("close_time") for x in ms))
+    pts = []
+    for m in ms:
+        if m["event_ticker"] != first:
+            continue
+        bid, ask = to_float(m.get("yes_bid_dollars")), to_float(m.get("yes_ask_dollars"))
+        if bid is None or ask is None or ask <= 0:
+            continue
+        pts.append((float(m["floor_strike"]), (bid + ask) / 2))
+    pts.sort()
+    for (k0, p0), (k1, p1) in zip(pts, pts[1:]):
+        if p0 >= 0.5 >= p1 and p0 != p1:
+            return k0 + (p0 - 0.5) / (p0 - p1) * (k1 - k0)
+    return None
 
 
 def first_ok(sources, errors: list[str], label: str):
@@ -114,18 +131,22 @@ def first_ok(sources, errors: list[str], label: str):
     return None, None
 
 
-def fetch(now: datetime, get=http.get) -> tuple[pd.DataFrame, list[str]]:
+def fetch(now: datetime, get=http.get, client=None) -> tuple[pd.DataFrame, list[str]]:
     frames, errors = [], []
     jobs = [("DOGE", "1h", [("coinbase", lambda: coinbase("DOGE-USD", 3600, now - timedelta(days=35), now, get))]),
             ("DOGE", "1d", [("coinbase", lambda: coinbase("DOGE-USD", 86400, now - timedelta(days=400), now, get))]),
-            ("WTI", "1d", [("yahoo CL=F", lambda: yahoo("CL=F", "2y", get)),
-                           ("stooq cl.f", lambda: stooq("cl.f", get)),
-                           ("fred DCOILWTICO", lambda: fred("DCOILWTICO", get))])]
+            ("WTI", None, [("kalshi KXWTI settles", lambda: kalshi_wti(client or Client(), now)),
+                           ("yahoo CL=F", lambda: yahoo("CL=F", "2y", get))])]
     for sym, interval, sources in jobs:
         # one source failing must not sink the others or the screen
-        df, src = first_ok(sources, errors, f"{sym} {interval}")
+        df, src = first_ok(sources, errors, f"{sym} {interval or 'daily'}")
         if df is not None:
-            frames.append(df.assign(symbol=sym, interval=interval, source=src))
+            df = df.assign(symbol=sym, source=src)
+            if interval:
+                df["interval"] = interval
+            elif "interval" not in df:
+                df["interval"] = "1d"
+            frames.append(df)
     cols = ["symbol", "interval", "ts", "open", "high", "low", "close", "source"]
     bars = pd.concat(frames, ignore_index=True)[cols] if frames else pd.DataFrame(columns=cols)
     return bars, errors

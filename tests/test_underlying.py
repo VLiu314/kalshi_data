@@ -39,44 +39,42 @@ def test_yahoo_parses_chart():
     assert len(df) == 1 and df["close"].iloc[0] == 71.5 and "Mozilla" in seen["headers"]["User-Agent"]
 
 
-def test_fetch_survives_a_failing_source():
-    def get(url, params=None, **k):
-        if "yahoo" in url:
-            raise RuntimeError("blocked")
-        return Resp([[int(datetime.fromisoformat(params["start"]).timestamp()), 0.09, 0.11, 0.1, 0.1, 5]])
+class FakeClient:
+    def __init__(self, fail=False):
+        self.fail = fail
 
-    bars, errors = u.fetch(NOW, get=get)
-    assert set(bars["symbol"]) == {"DOGE"} and len(errors) == 3 and all("WTI" in e for e in errors)
+    def markets(self, series_ticker=None, status=None, **k):
+        if self.fail:
+            raise RuntimeError("kalshi down")
+        if status == "settled":
+            return [{"event_ticker": f"KXWTI-26DEC0{d}14", "close_time": f"2026-12-0{d}T19:30:00Z",
+                     "expiration_value": str(80 + d)} for d in (1, 2, 3) for _ in range(3)]
+        # Dec 7 event: YES mid 0.9 at 80, 0.7 at 82, 0.3 at 84 -> crosses 0.5 at 83
+        return [{"event_ticker": "KXWTI-26DEC0714", "close_time": "2026-12-07T19:30:00Z", "strike_type": "greater",
+                 "floor_strike": k, "yes_bid_dollars": p - 0.01, "yes_ask_dollars": p + 0.01}
+                for k, p in ((84, 0.3), (80, 0.9), (82, 0.7))] + [
+                {"event_ticker": "KXWTI-26DEC0814", "close_time": "2026-12-08T19:30:00Z", "strike_type": "greater",
+                 "floor_strike": 50, "yes_bid_dollars": 0.98, "yes_ask_dollars": 0.99}]
 
 
-class Text:
-    def __init__(self, text):
-        self.text = text
+def doge_get(url, params=None, **k):
+    if "yahoo" in url:
+        raise RuntimeError("429")
+    return Resp([[int(datetime.fromisoformat(params["start"]).timestamp()), 0.09, 0.11, 0.1, 0.1, 5]])
 
 
-def test_wti_falls_back_to_stooq_then_fred():
-    def get(url, params=None, **k):
-        if "yahoo" in url:
-            raise RuntimeError("429")
-        if "stooq" in url:
-            return Text("Date,Open,High,Low,Close,Volume\n2026-12-03,70,71,69,70.5,1\n2026-12-04,70.5,72,70,71.2,1\n")
-        if "coinbase" in url:
-            return Resp([])
-        raise AssertionError(url)
+def test_wti_settles_from_kalshi_with_implied_spot():
+    bars, errors = u.fetch(NOW, get=doge_get, client=FakeClient())
+    w = bars[bars["symbol"] == "WTI"].sort_values("ts")
+    assert not errors
+    assert list(w["close"]) == [81, 82, 83, pytest.approx(83.0)]
+    assert list(w["interval"]) == ["1d", "1d", "1d", "implied"]
+    assert u.spot(bars, "WTI") == pytest.approx(83.0)
 
-    bars, errors = u.fetch(NOW, get=get)
-    w = bars[bars["symbol"] == "WTI"]
-    assert list(w["close"]) == [70.5, 71.2] and set(w["source"]) == {"stooq cl.f"}
 
-    def get2(url, params=None, **k):
-        if "fred" in url:
-            return Text("observation_date,DCOILWTICO\n2026-12-02,69.9\n2026-12-03,.\n2026-12-04,71.0\n")
-        if "stooq" in url:
-            return Text("No data")
-        return get(url, params)
-
-    w = u.fetch(NOW, get=get2)[0].query("symbol == 'WTI'")
-    assert list(w["close"]) == [69.9, 71.0] and set(w["source"]) == {"fred DCOILWTICO"}
+def test_fetch_survives_failing_sources():
+    bars, errors = u.fetch(NOW, get=doge_get, client=FakeClient(fail=True))
+    assert set(bars["symbol"]) == {"DOGE"} and len(errors) == 2 and all("WTI" in e for e in errors)
 
 
 def test_p_yes_formulas():
