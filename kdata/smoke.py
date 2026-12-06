@@ -27,6 +27,16 @@ def _ts(v) -> str:
     return str(v)
 
 
+def favorite_ask(m: dict, lo: float = 0.97) -> float | None:
+    """The side's ask if it is in [lo, 0.99] with size behind it. An ask of 1.00 only means nobody bids the
+    other side, so it is not a tradable 97c+ setup. NO ask size = YES bid size (same resting orders)."""
+    for ask, size in ((m.get("yes_ask_dollars"), m.get("yes_ask_size_fp")),
+                      (m.get("no_ask_dollars"), m.get("yes_bid_size_fp"))):
+        if ask is not None and lo <= ask < 1.0 and (size or 0) > 0:
+            return ask
+    return None
+
+
 def kalshi_section(c: Client, lines: list[str]) -> None:
     cut = c.cutoff()
     lines += ["## Kalshi", "", "Historical cutoff:", ""]
@@ -42,8 +52,10 @@ def kalshi_section(c: Client, lines: list[str]) -> None:
         t = sample[0]["ticker"]
         book = c.orderbook(t)
         lines += ["", f"Orderbook for `{t}` (best asks derived from bids): {best_asks(book)}"]
-        batch = c.orderbooks([m["ticker"] for m in sample])
-        lines.append(f"Batched orderbooks call returned {len(batch)} books for {len(sample)} tickers.")
+        raw = c.get("markets/orderbooks", {"tickers": ",".join(m["ticker"] for m in sample)})
+        first = next(iter(raw.get("orderbooks") or []), None)
+        lines.append(f"Batched orderbooks: response keys {sorted(raw)}, {len(raw.get('orderbooks') or [])} books "
+                     f"for {len(sample)} tickers; first book keys {sorted(first) if isinstance(first, dict) else first}.")
 
 
 def count_section(c: Client, lines: list[str]) -> None:
@@ -53,13 +65,11 @@ def count_section(c: Client, lines: list[str]) -> None:
     for m in c.markets(status="open", mve_filter="exclude"):
         n += 1
         by_series[(m.get("event_ticker") or "").split("-")[0]] += 1
-        r = parse_record(m)
-        ya, na = r.get("yes_ask_dollars"), r.get("no_ask_dollars")
-        if (ya is not None and ya >= 0.97) or (na is not None and na >= 0.97):
+        if favorite_ask(parse_record(m)) is not None:
             high += 1
     secs = time.monotonic() - t0
     lines += ["", "## Open market count (combos excluded)", "",
-              f"{n:,} open markets in {len(by_series):,} series; {high:,} with a side asking 97c or more. "
+              f"{n:,} open markets in {len(by_series):,} series; {high:,} with a side asking 97-99c with size behind it. "
               f"Took {secs:.0f}s and {c.calls} API calls in total.", "",
               "| series | open markets |", "| --- | --- |"]
     for s, k in by_series.most_common(20):

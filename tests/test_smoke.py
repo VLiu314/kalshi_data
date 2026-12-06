@@ -34,7 +34,7 @@ def test_smoke_report_without_r2(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "market_settled_ts" in out and "2026-01-01 00:00 UTC" in out
     assert "KXWTIMAX-26DEC31-T70" in out
-    assert "2 open markets in 2 series; 2 with a side asking 97c or more" in out
+    assert "2 open markets in 2 series; 2 with a side asking 97-99c with size behind it" in out
 
 
 def test_smoke_r2_missing_secrets_fails(monkeypatch, capsys):
@@ -43,3 +43,11 @@ def test_smoke_r2_missing_secrets_fails(monkeypatch, capsys):
         monkeypatch.delenv(k, raising=False)
     assert smoke.main(["--r2"]) == 1
     assert "Skipped: missing R2 settings" in capsys.readouterr().out
+
+
+def test_favorite_ask_ignores_one_dollar_asks_and_empty_size():
+    assert smoke.favorite_ask({"yes_ask_dollars": 0.97, "yes_ask_size_fp": 40}) == 0.97
+    assert smoke.favorite_ask({"yes_ask_dollars": 0.97, "yes_ask_size_fp": 0}) is None
+    assert smoke.favorite_ask({"no_ask_dollars": 1.0, "yes_bid_size_fp": 0}) is None
+    assert smoke.favorite_ask({"yes_ask_dollars": 0.5, "yes_ask_size_fp": 9, "no_ask_dollars": 0.98,
+                               "yes_bid_size_fp": 5}) == 0.98
