@@ -1,0 +1,62 @@
+name: watch
+
+# Hourly near-close watcher (python update.py watch). Each run checks the watchlist markets that close
+# within 48 hours and alerts on any that meet the [rules] in watchlist.toml. When a market closes within
+# the next two hours, the run stays up for an hour and polls it every minute, so two consecutive runs
+# cover each market's whole last hour. Polls go to R2 under intraday/.
+# Alerts: email via the SMTP_* secrets and/or phone push via ntfy.sh (NTFY_TOPIC secret).
+on:
+  schedule:
+    - cron: "13 * * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "minutes to keep polling markets near close"
+        default: "60"
+      interval:
+        description: "seconds between polls"
+        default: "60"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      EMAIL_TO: ${{ secrets.EMAIL_TO }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Watch
+        env:
+          MINUTES: ${{ github.event.inputs.minutes || '60' }}
+          INTERVAL: ${{ github.event.inputs.interval || '60' }}
+        run: |
+          set -o pipefail
+          python update.py watch --push --minutes "$MINUTES" --interval "$INTERVAL" | tee watch.md
+          cat watch.md >> "$GITHUB_STEP_SUMMARY"

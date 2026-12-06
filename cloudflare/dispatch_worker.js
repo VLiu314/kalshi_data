@@ -1,4 +1,4 @@
-// Cloudflare Worker: starts the kalshi_data "daily" GitHub Actions workflow on time.
+// Cloudflare Worker: starts the kalshi_data GitHub Actions workflows on time.
 // GitHub's own `schedule:` trigger often runs late or skips; Cloudflare cron triggers fire on time.
 // (Same pattern as investr_data/factor_db/cloudflare/dispatch_worker.js.)
 //
@@ -6,12 +6,17 @@
 //   1. Paste this file as the worker code and deploy.
 //   2. Settings -> Variables and Secrets: add secret GITHUB_TOKEN = a fine-grained GitHub token
 //      limited to VLiu314/kalshi_data, with "Actions: Read and write" permission.
-//   3. Settings -> Triggers -> Cron Triggers: add "47 10 * * *" (UTC).
-// Optional variables: REPO (default VLiu314/kalshi_data), WORKFLOW (default daily.yml), REF (default main).
-// The workflow skips if today's snapshot is already in R2, so the GitHub cron can stay as a backup.
+//   3. Settings -> Triggers -> Cron Triggers: add "47 10 * * *" (daily snapshot) and "13 * * * *"
+//      (hourly near-close watcher). Each cron starts the workflow mapped to it in WORKFLOWS below.
+// Optional variables: REPO (default VLiu314/kalshi_data), REF (default main).
+// The daily workflow skips if today's snapshot is already in R2, so the GitHub crons can stay as a backup.
+// The watch workflow queues behind a running one, so a duplicate start only adds one short check.
+const WORKFLOWS = { "47 10 * * *": "daily.yml", "13 * * * *": "watch.yml" };
+
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(dispatch(env));
+    const workflow = WORKFLOWS[event.cron];
+    if (workflow) ctx.waitUntil(dispatch(env, workflow));
   },
   // The public URL does nothing (so nobody can trigger runs); test with "Trigger scheduled event"
   // in the dashboard, then check the Actions tab for a workflow_dispatch run.
@@ -20,9 +25,8 @@ export default {
   },
 };
 
-async function dispatch(env) {
+async function dispatch(env, workflow) {
   const repo = env.REPO || "VLiu314/kalshi_data";
-  const workflow = env.WORKFLOW || "daily.yml";
   const ref = env.REF || "main";
   const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
     method: "POST",
