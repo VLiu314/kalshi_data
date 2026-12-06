@@ -9,7 +9,6 @@ Layout (filled in by later PRs):
     snapshots/markets/dt=YYYY-MM-DD/part.parquet    watchlist markets, once a day
     snapshots/orderbooks/dt=YYYY-MM-DD/part.parquet full books for watchlist markets at 95c+
     discovery/dt=YYYY-MM-DD/part.parquet            weekly scan of everything else
-    intraday/dt=YYYY-MM-DD/part.parquet             near-close watcher polls
     settled/markets/month=YYYY-MM/part.parquet      settled markets and results
     state/*.json                                    cursors, run log
 """

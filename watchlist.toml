@@ -28,3 +28,12 @@ series = ["KXMAXSHIPSHORMUZ", "KXHORMUZPEAK", "KXHORMUZWEEKLY", "KXHORMUZMAX", "
 name = "Credit card spend"
 title_contains = ["Credit Card Spend", "credit card spend array"]
 note = "Klarna, Best Buy and ~60 other companies' card-spend series."
+
+# Rules for the morning screen email (python update.py screen). A market is listed when its favorite side
+# asks between ask_min and ask_max, with at least min_contracts at that ask, and it closes within
+# max_hours_to_close of the morning snapshot.
+[rules]
+ask_min = 0.97
+ask_max = 0.99
+min_contracts = 10
+max_hours_to_close = 48

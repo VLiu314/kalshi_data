@@ -1,8 +1,8 @@
 name: daily
 
 # Every morning (~5:47 am ET in winter, 6:47 am in summer): snapshot every open market in the
-# watchlist.toml series, plus full orderbooks for markets whose favorite side asks 95c or more, and
-# upload them to R2. On Mondays it also runs the discovery scan of everything else (no combos, no
+# watchlist.toml series, plus full orderbooks for markets whose favorite side asks 95c or more, upload
+# them to R2, then send the morning screen (email and/or ntfy push) listing the markets to watch today. On Mondays it also runs the discovery scan of everything else (no combos, no
 # sports) and refreshes settled markets/results for the watchlist series. If a step fails or the
 # snapshot checks trip, it emails an alert (when the SMTP_* secrets are set). A run skips the snapshot if today's is already in R2, so a late GitHub cron and the
 # Cloudflare Worker (cloudflare/dispatch_worker.js) can both fire without doubling up.
@@ -14,10 +14,10 @@ on:
       command:
         description: "what to run"
         type: choice
-        options: [snapshot, discover, settled, all]
+        options: [snapshot, discover, settled, screen, all]
         default: snapshot
       force:
-        description: "redo today's snapshot even if it is already in R2"
+        description: "redo today's snapshot / resend today's screen even if already done"
         type: boolean
         default: false
 
@@ -58,17 +58,19 @@ jobs:
           COMMAND: ${{ github.event.inputs.command || 'snapshot' }}
         run: |
           DOW=$(TZ=America/New_York date +%u)   # 1 = Monday
-          SNAP=false; DISC=false; SETT=false
+          SNAP=false; DISC=false; SETT=false; SCRN=false
           case "$COMMAND" in
-            snapshot) SNAP=true ;;
+            snapshot) SNAP=true; SCRN=true ;;
             discover) DISC=true ;;
             settled) SETT=true ;;
-            all) SNAP=true; DISC=true; SETT=true ;;
+            screen) SCRN=true ;;
+            all) SNAP=true; DISC=true; SETT=true; SCRN=true ;;
           esac
           if [ "${{ github.event_name }}" = "schedule" ] && [ "$DOW" = "1" ]; then DISC=true; SETT=true; fi
           echo "snapshot=$SNAP" >> "$GITHUB_OUTPUT"
           echo "discover=$DISC" >> "$GITHUB_OUTPUT"
           echo "settled=$SETT" >> "$GITHUB_OUTPUT"
+          echo "screen=$SCRN" >> "$GITHUB_OUTPUT"
 
       - name: Watchlist snapshot
         if: steps.plan.outputs.snapshot == 'true'
@@ -85,6 +87,22 @@ jobs:
           set -o pipefail
           python update.py discover --push | tee discover.md
           cat discover.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Morning screen
+        if: steps.plan.outputs.screen == 'true'
+        env:
+          FORCE: ${{ github.event.inputs.force == 'true' && '--force' || '' }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          set -o pipefail
+          python update.py screen --push $FORCE | tee screen.md
+          cat screen.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Settled markets
         if: steps.plan.outputs.settled == 'true'
@@ -105,5 +123,5 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           { echo "The kalshi_data daily run failed or its checks tripped."; echo; echo "$RUN_URL"; echo;
-            cat snapshot.md discover.md settled.md 2>/dev/null | head -60; } > alert.txt
+            cat snapshot.md discover.md screen.md settled.md 2>/dev/null | head -60; } > alert.txt
           python -m kdata.alert "kalshi_data: daily run failed $(TZ=America/New_York date +%F)" alert.txt

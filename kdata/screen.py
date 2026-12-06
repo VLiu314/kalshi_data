@@ -1,0 +1,199 @@
+"""Morning screen: one email a day listing the watchlist markets worth watching today.
+
+    python update.py screen [--push] [--force] [--date YYYY-MM-DD]
+
+Runs right after the daily snapshot (.github/workflows/daily.yml, ~5:47 am ET). It reads that day's
+snapshots/markets and snapshots/orderbooks (from data/ if the snapshot just ran here, else from R2) and flags
+markets that meet the [rules] in watchlist.toml: favorite side asking between ask_min and ask_max, at least
+min_contracts at that ask, closing within max_hours_to_close. For each one it shows the liquidity on the
+favorite side from the orderbook: contracts offered between ask_min and 0.99, their cost, and the profit if
+the market settles your way after taker fees. On Mondays it adds the discovery scan's markets (outside the
+watchlist) that meet the same rules.
+
+The email goes out every morning, also when nothing qualifies, so a missing email means the run broke.
+Delivery: email via the SMTP_* secrets and/or a phone push via ntfy.sh (NTFY_TOPIC secret). With --push it
+records state/screen/sent-YYYY-MM-DD.json in R2 and won't send twice for a day (unless --force).
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import logging
+import os
+import sys
+from datetime import datetime, timezone
+
+import pandas as pd
+import requests
+
+from . import alert, remote, store, watchlist
+from .fees import taker_fee
+from .markets import MAX_TRADABLE
+from .snapshot import NY, today_ny, upload
+
+log = logging.getLogger("screen")
+
+DISCOVERY_TOP = 15   # discovery markets shown in the email, by payoff at the ask
+DEFAULT_RULES = {"ask_min": 0.97, "ask_max": 0.99, "min_contracts": 10, "max_hours_to_close": 48}
+
+
+def rules() -> dict:
+    import tomllib
+
+    with open(watchlist.PATH, "rb") as f:
+        return {**DEFAULT_RULES, **tomllib.load(f).get("rules", {})}
+
+
+def load(rel: str, use_r2: bool) -> pd.DataFrame | None:
+    """A parquet file from data/ if present, else from R2 (when use_r2)."""
+    local = store.read_parquet(store.DATA / rel)
+    if local is not None or not use_r2:
+        return local
+    try:
+        cfg = remote.config()
+        return pd.read_parquet(io.BytesIO(remote.get_bytes(remote.client(cfg), cfg, rel)))
+    except Exception as e:
+        log.info("no %s in R2 (%s)", rel, e)
+        return None
+
+
+def hits(markets: pd.DataFrame, r: dict, now: datetime) -> pd.DataFrame:
+    if markets is None or markets.empty:
+        return pd.DataFrame()
+    df = markets.copy()
+    close = pd.to_datetime(df["close_time"], utc=True, errors="coerce")
+    df["hours_to_close"] = (close - pd.Timestamp(now)).dt.total_seconds() / 3600
+    m = (df["fav_ask"].fillna(0).between(r["ask_min"], r["ask_max"])
+         & (df["fav_ask_size"].fillna(0) >= r["min_contracts"])
+         & (df["hours_to_close"] > 0) & (df["hours_to_close"] <= r["max_hours_to_close"]))
+    return df[m].sort_values("hours_to_close").reset_index(drop=True)
+
+
+def depth(h: pd.DataFrame, books: pd.DataFrame | None, ask_min: float) -> pd.DataFrame:
+    """Add depth_contracts / depth_cost / depth_profit: favorite-side asks from ask_min up to 0.99.
+
+    Kalshi books hold bids only, so the asks on the favorite side are the bids on the other side at 1 - price.
+    Without a book (e.g. discovery markets) depth is just the size at the best ask.
+    """
+    h = h.copy()
+    if h.empty:
+        return h.assign(depth_contracts=[], depth_cost=[], depth_profit=[])
+    out = []
+    for x in h.itertuples():
+        lv = []
+        if books is not None and len(books):
+            other = "no" if x.fav_side == "yes" else "yes"
+            b = books[(books["ticker"] == x.ticker) & (books["side"] == other)]
+            lv = [(round(1 - p, 4), n) for p, n in zip(b["price"], b["contracts"])]
+            lv = [(a, n) for a, n in lv if ask_min - 1e-9 <= a <= MAX_TRADABLE + 1e-9]
+        if not lv:
+            lv = [(x.fav_ask, x.fav_ask_size)]
+        n = sum(c for _, c in lv)
+        cost = sum(a * c for a, c in lv) + sum(taker_fee(a, c) for a, c in lv)
+        out.append((n, cost, n - cost))
+    h["depth_contracts"], h["depth_cost"], h["depth_profit"] = zip(*out)
+    return h
+
+
+def _s(v) -> str:
+    return v if isinstance(v, str) else ""
+
+
+def table(h: pd.DataFrame) -> list[str]:
+    lines = []
+    for x in h.itertuples():
+        hrs = x.hours_to_close
+        when = f"{hrs * 60:.0f} min" if hrs < 2 else f"{hrs:.1f} h"
+        close_et = pd.Timestamp(x.close_time).tz_convert(NY).strftime("%a %H:%M ET")
+        title, sub = _s(getattr(x, "title", "")), _s(getattr(x, "yes_sub_title", ""))
+        lines.append(f"{x.ticker}  ({_s(getattr(x, 'group', '')) or _s(getattr(x, 'series_ticker', ''))})")
+        if title or sub:
+            lines.append(f"  {title}{' / ' + sub if sub else ''}")
+        lines.append(f"  buy {str(x.fav_side).upper()} at {x.fav_ask:.2f}: {x.fav_ask_size:,.0f} contracts at that ask, "
+                     f"{x.depth_contracts:,.0f} up to 0.99 (cost ${x.depth_cost:,.0f}, "
+                     f"pays ${x.depth_profit:,.0f} after fees if right)")
+        lines.append(f"  closes {close_et}, in {when}")
+        lines.append("")
+    return lines
+
+
+def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
+    """(subject, body, number of watchlist hits)."""
+    r = rules()
+    markets = load(store.partition("snapshots/markets", dt), use_r2)
+    if markets is None:
+        raise SystemExit(f"No snapshot for {dt}; run `update.py snapshot` first.")
+    books = load(store.partition("snapshots/orderbooks", dt), use_r2)
+    h = depth(hits(markets, r, now), books, r["ask_min"])
+    disc = load(store.partition("discovery", dt), use_r2)
+    dh = depth(hits(disc, r, now), None, r["ask_min"]) if disc is not None else pd.DataFrame()
+
+    head = (f"Rules: favorite side asking {r['ask_min']:.2f}-{r['ask_max']:.2f}, at least {r['min_contracts']} "
+            f"contracts at that ask, closing within {r['max_hours_to_close']} h. "
+            f"Snapshot of {len(markets):,} open watchlist markets, {now.astimezone(NY):%a %b %-d %H:%M} ET.")
+    lines = [head, ""]
+    if len(h):
+        lines += [f"WATCHLIST: {len(h)} market(s) to watch today", ""] + table(h)
+    else:
+        lines += ["WATCHLIST: nothing meets the rules today.", ""]
+    if len(dh):
+        top = dh.sort_values("depth_profit", ascending=False).head(DISCOVERY_TOP).sort_values("hours_to_close")
+        lines += [f"OUTSIDE THE WATCHLIST (Monday discovery scan): {len(dh)} market(s); the {len(top)} with the "
+                  f"biggest payoff at the ask:", ""] + table(top)
+        lines += [f"All of them: discovery/dt={dt}/ (query the `discovery` view).", ""]
+    if len(h):
+        subject = f"Kalshi screen {dt}: {len(h)} watchlist market(s) at {r['ask_min']:.2f}+ with liquidity"
+    else:
+        subject = f"Kalshi screen {dt}: nothing on the watchlist today"
+    if len(dh):
+        subject += f" (+{len(dh)} outside)"
+    return subject, "\n".join(lines).rstrip() + "\n", len(h)
+
+
+def push_ntfy(title: str, body: str, post=requests.post) -> bool:
+    topic = (os.environ.get("NTFY_TOPIC") or "").strip()
+    if not topic:
+        return False
+    server = (os.environ.get("NTFY_SERVER") or "https://ntfy.sh").rstrip("/")
+    post(f"{server}/{topic}", data=body[:3500].encode(), headers={"Title": title, "Tags": "chart"}, timeout=20)
+    return True
+
+
+def already_sent(dt: str) -> bool:
+    cfg = remote.config()
+    return bool(remote.list_objects(remote.client(cfg), cfg, f"state/screen/sent-{dt}.json"))
+
+
+def main(argv=None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    ap = argparse.ArgumentParser(prog="update.py screen")
+    ap.add_argument("--push", action="store_true", help="read missing files from R2, send, and record the send in R2")
+    ap.add_argument("--force", action="store_true", help="send even if today's screen already went out")
+    ap.add_argument("--date", help="snapshot date (New York), default today")
+    ap.add_argument("--dry-run", action="store_true", help="print only, don't send")
+    a = ap.parse_args(argv)
+    now = datetime.now(timezone.utc)
+    dt = a.date or today_ny(now)
+    if a.push and not a.force and not a.dry_run and already_sent(dt):
+        print(f"Screen for {dt} already sent; nothing to do (use --force to resend).")
+        return 0
+    subject, body, _ = screen(dt, now, a.push)
+    print(f"# {subject}\n\n```\n{body}```")
+    if a.dry_run:
+        return 0
+    sent = {"email": False, "ntfy": False}
+    try:
+        sent["ntfy"] = push_ntfy(subject, body)
+    except requests.RequestException as e:
+        log.warning("ntfy push failed: %s", e)
+    sent["email"] = alert.send(alert.compose(subject, body))
+    if a.push and any(sent.values()):
+        rel = f"state/screen/sent-{dt}.json"
+        store.write_json({"dt": dt, "sent_at": datetime.now(timezone.utc), "subject": subject, **sent},
+                         store.DATA / rel)
+        upload([rel])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
