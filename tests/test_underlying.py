@@ -46,7 +46,37 @@ def test_fetch_survives_a_failing_source():
         return Resp([[int(datetime.fromisoformat(params["start"]).timestamp()), 0.09, 0.11, 0.1, 0.1, 5]])
 
     bars, errors = u.fetch(NOW, get=get)
-    assert set(bars["symbol"]) == {"DOGE"} and len(errors) == 1 and "WTI" in errors[0]
+    assert set(bars["symbol"]) == {"DOGE"} and len(errors) == 3 and all("WTI" in e for e in errors)
+
+
+class Text:
+    def __init__(self, text):
+        self.text = text
+
+
+def test_wti_falls_back_to_stooq_then_fred():
+    def get(url, params=None, **k):
+        if "yahoo" in url:
+            raise RuntimeError("429")
+        if "stooq" in url:
+            return Text("Date,Open,High,Low,Close,Volume\n2026-12-03,70,71,69,70.5,1\n2026-12-04,70.5,72,70,71.2,1\n")
+        if "coinbase" in url:
+            return Resp([])
+        raise AssertionError(url)
+
+    bars, errors = u.fetch(NOW, get=get)
+    w = bars[bars["symbol"] == "WTI"]
+    assert list(w["close"]) == [70.5, 71.2] and set(w["source"]) == {"stooq cl.f"}
+
+    def get2(url, params=None, **k):
+        if "fred" in url:
+            return Text("observation_date,DCOILWTICO\n2026-12-02,69.9\n2026-12-03,.\n2026-12-04,71.0\n")
+        if "stooq" in url:
+            return Text("No data")
+        return get(url, params)
+
+    w = u.fetch(NOW, get=get2)[0].query("symbol == 'WTI'")
+    assert list(w["close"]) == [69.9, 71.0] and set(w["source"]) == {"fred DCOILWTICO"}
 
 
 def test_p_yes_formulas():

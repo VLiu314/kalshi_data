@@ -7,8 +7,9 @@ low, close, source):
     DOGE  Coinbase Exchange DOGE-USD candles: hourly for the last 35 days, daily for the last 400.
           Kalshi settles on CF Benchmarks' DOGE index (per-minute values, top/bottom 20% trimmed), which
           Coinbase feeds into; Coinbase's raw hourly high/low runs slightly wider than that index.
-    WTI   Yahoo Finance CL=F daily bars, 2 years. Its daily close is the NYMEX front-month settle, which
-          ICE's WTI future (Kalshi's source) settles against.
+    WTI   Daily front-month bars, 2 years: Yahoo Finance CL=F, else Stooq cl.f, else FRED's spot series
+          (DCOILWTICO, a day or two behind). The futures' daily close is the NYMEX front-month settle, which
+          ICE's WTI future (Kalshi's source) tracks.
 
 `annotate(markets, bars, now)` adds to each market: underlying, spot, extreme (the high or low since the
 market opened, for "ever above/below" markets), vol (daily, 60 days), days_left, sd_away (log distance from
@@ -18,6 +19,7 @@ lognormal, zero drift; reflection principle for "ever above/below"). It is a rou
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import math
@@ -63,7 +65,7 @@ def coinbase(product: str, granularity: int, start: datetime, end: datetime, get
 
 
 def yahoo(symbol: str, rng: str = "2y", get=http.get) -> pd.DataFrame:
-    body = get(YAHOO.format(symbol), params={"range": rng, "interval": "1d"}, headers=BROWSER_UA).json()
+    body = get(YAHOO.format(symbol), params={"range": rng, "interval": "1d"}, headers=BROWSER_UA, tries=2).json()
     res = body["chart"]["result"][0]
     q = res["indicators"]["quote"][0]
     df = pd.DataFrame({"ts": pd.to_datetime(res["timestamp"], unit="s", utc=True), "open": q["open"],
@@ -71,17 +73,59 @@ def yahoo(symbol: str, rng: str = "2y", get=http.get) -> pd.DataFrame:
     return df.dropna(subset=["close"]).reset_index(drop=True)
 
 
+STOOQ = "https://stooq.com/q/d/l/"
+FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+
+
+def stooq(symbol: str = "cl.f", get=http.get) -> pd.DataFrame:
+    """Stooq daily CSV (Date,Open,High,Low,Close,Volume); cl.f = NYMEX WTI front month."""
+    r = get(STOOQ, params={"s": symbol, "i": "d"}, headers=BROWSER_UA)
+    df = pd.read_csv(io.StringIO(r.text))
+    if "Close" not in df:
+        raise ValueError(f"stooq returned no data: {r.text[:80]!r}")
+    df = df.rename(columns=str.lower).rename(columns={"date": "ts"})
+    df["ts"] = pd.to_datetime(df["ts"], utc=True)
+    return df[["ts", "open", "high", "low", "close"]].dropna(subset=["close"]).tail(520).reset_index(drop=True)
+
+
+def fred(series: str = "DCOILWTICO", get=http.get) -> pd.DataFrame:
+    """FRED daily CSV (spot WTI at Cushing; a day or two behind the futures settle)."""
+    r = get(FRED, params={"id": series}, headers=BROWSER_UA)
+    df = pd.read_csv(io.StringIO(r.text))
+    df.columns = ["ts", "close"]
+    df["close"] = pd.to_numeric(df["close"], errors="coerce")
+    df["ts"] = pd.to_datetime(df["ts"], utc=True)
+    df = df.dropna(subset=["close"]).tail(520).reset_index(drop=True)
+    df["open"] = df["high"] = df["low"] = df["close"]
+    return df[["ts", "open", "high", "low", "close"]]
+
+
+def first_ok(sources, errors: list[str], label: str):
+    """Try (name, fn) in order; return (df, name) from the first that works."""
+    for name, fn in sources:
+        try:
+            df = fn()
+            if len(df):
+                return df, name
+            raise ValueError("no rows")
+        except Exception as e:
+            log.warning("%s from %s failed: %s", label, name, e)
+            errors.append(f"{label} ({name}): {e}")
+    return None, None
+
+
 def fetch(now: datetime, get=http.get) -> tuple[pd.DataFrame, list[str]]:
     frames, errors = [], []
-    jobs = [("DOGE", "1h", "coinbase", lambda: coinbase("DOGE-USD", 3600, now - timedelta(days=35), now, get)),
-            ("DOGE", "1d", "coinbase", lambda: coinbase("DOGE-USD", 86400, now - timedelta(days=400), now, get)),
-            ("WTI", "1d", "yahoo CL=F", lambda: yahoo("CL=F", "2y", get))]
-    for sym, interval, src, fn in jobs:
-        try:
-            frames.append(fn().assign(symbol=sym, interval=interval, source=src))
-        except Exception as e:   # one source failing must not sink the others or the screen
-            log.warning("%s %s from %s failed: %s", sym, interval, src, e)
-            errors.append(f"{sym} {interval} ({src}): {e}")
+    jobs = [("DOGE", "1h", [("coinbase", lambda: coinbase("DOGE-USD", 3600, now - timedelta(days=35), now, get))]),
+            ("DOGE", "1d", [("coinbase", lambda: coinbase("DOGE-USD", 86400, now - timedelta(days=400), now, get))]),
+            ("WTI", "1d", [("yahoo CL=F", lambda: yahoo("CL=F", "2y", get)),
+                           ("stooq cl.f", lambda: stooq("cl.f", get)),
+                           ("fred DCOILWTICO", lambda: fred("DCOILWTICO", get))])]
+    for sym, interval, sources in jobs:
+        # one source failing must not sink the others or the screen
+        df, src = first_ok(sources, errors, f"{sym} {interval}")
+        if df is not None:
+            frames.append(df.assign(symbol=sym, interval=interval, source=src))
     cols = ["symbol", "interval", "ts", "open", "high", "low", "close", "source"]
     bars = pd.concat(frames, ignore_index=True)[cols] if frames else pd.DataFrame(columns=cols)
     return bars, errors
