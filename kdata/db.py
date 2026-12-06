@@ -12,6 +12,7 @@ Views (missing tables are skipped with a warning):
     orderbooks  snapshots/orderbooks/dt=*/
     discovery   discovery/dt=*/
     settled     settled/markets/month=*/  (column month)
+    underlying  underlying/bars/dt=*/     (each day's file repeats history: filter on the latest dt)
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ TABLES = {
     "orderbooks": "snapshots/orderbooks/*/*.parquet",
     "discovery": "discovery/*/*.parquet",
     "settled": "settled/markets/*/*.parquet",
+    "underlying": "underlying/bars/*/*.parquet",
 }
 
 

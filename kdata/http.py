@@ -33,13 +33,13 @@ def _retry_after(r: requests.Response, default: float) -> float:
         return default
 
 
-def get(url: str, *, params=None, timeout=30, tries=5, sleep=time.sleep) -> requests.Response:
+def get(url: str, *, params=None, headers=None, timeout=30, tries=5, sleep=time.sleep) -> requests.Response:
     """GET with retries. 429s back off (honoring Retry-After) and raise RateLimited after `tries`."""
     last: Exception | None = None
     for i in range(tries):
         wait = 2 ** i
         try:
-            r = session().get(url, params=params, timeout=timeout)
+            r = session().get(url, params=params, timeout=timeout, **({'headers': headers} if headers else {}))
         except requests.RequestException as e:
             last = e
         else:

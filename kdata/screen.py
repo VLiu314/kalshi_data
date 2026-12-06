@@ -7,7 +7,9 @@ snapshots/markets and snapshots/orderbooks (from data/ if the snapshot just ran 
 markets that meet the [rules] in watchlist.toml: favorite side asking between ask_min and ask_max, at least
 min_contracts at that ask, closing within max_hours_to_close. For each one it shows the liquidity on the
 favorite side from the orderbook: contracts offered between ask_min and 0.99, their cost, and the profit if
-the market settles your way after taker fees. On Mondays it adds the discovery scan's markets (outside the
+the market settles your way after taker fees. For DOGE and WTI series it adds the underlying price, the
+high/low so far, how many standard deviations the strike is away and a rough model chance that the favorite
+side wins (kdata/underlying.py; run `update.py underlying` first). On Mondays it adds the discovery scan's markets (outside the
 watchlist) that meet the same rules.
 
 The email goes out every morning, also when nothing qualifies, so a missing email means the run broke.
@@ -26,7 +28,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import requests
 
-from . import alert, remote, store, watchlist
+from . import alert, remote, store, underlying, watchlist
 from .fees import taker_fee
 from .markets import MAX_TRADABLE
 from .snapshot import NY, today_ny, upload
@@ -113,6 +115,9 @@ def table(h: pd.DataFrame) -> list[str]:
                      f"{x.depth_contracts:,.0f} up to 0.99 (cost ${x.depth_cost:,.0f}, "
                      f"pays ${x.depth_profit:,.0f} after fees if right)")
         lines.append(f"  closes {close_et}, in {when}")
+        u = underlying.describe(x)
+        if u:
+            lines.append(f"  {u}")
         lines.append("")
     return lines
 
@@ -124,7 +129,8 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
     if markets is None:
         raise SystemExit(f"No snapshot for {dt}; run `update.py snapshot` first.")
     books = load(store.partition("snapshots/orderbooks", dt), use_r2)
-    h = depth(hits(markets, r, now), books, r["ask_min"])
+    bars = load(store.partition("underlying/bars", dt), use_r2)
+    h = underlying.annotate(depth(hits(markets, r, now), books, r["ask_min"]), bars, now)
     disc = load(store.partition("discovery", dt), use_r2)
     dh = depth(hits(disc, r, now), None, r["ask_min"]) if disc is not None else pd.DataFrame()
 
