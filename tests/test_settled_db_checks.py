@@ -33,26 +33,18 @@ def fake_get(url, params=None):
     raise AssertionError(url)
 
 
-def test_prev_favorite_and_won():
-    assert settled.prev_favorite({"previous_yes_ask_dollars": 0.02, "previous_yes_bid_dollars": 0.01}) == ("no", 0.99)
-    assert settled.prev_favorite({"previous_yes_ask_dollars": 0.98, "previous_yes_bid_dollars": 0.97}) == ("yes", 0.98)
-    assert settled.prev_favorite({"previous_yes_ask_dollars": None, "previous_yes_bid_dollars": 0}) == (None, None)
-    assert settled.won("no", "yes") is False and settled.won("yes", "yes") is True and settled.won("yes", "") is None
-
-
 def test_settled_pull_dedupes_and_partitions_by_month(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DATA", tmp_path)
     c = Client(base_url="https://x/v2", rps=1000, get=fake_get, sleep=lambda s: None)
     df = settled.pull(c, {"KXWTIMAX": "WTI"})
     assert sorted(df["ticker"]) == ["KXWTIMAX-25DEC-T80", "KXWTIMAX-26NOV-T60", "KXWTIMAX-26NOV-T70"]
     t70 = df.set_index("ticker").loc["KXWTIMAX-26NOV-T70"]
-    assert (t70["source"], t70["result"], t70["prev_fav_side"], t70["prev_fav_won"]) == ("live", "yes", "no", False)
+    assert (t70["source"], t70["result"], t70["group"]) == ("live", "yes", "WTI")
     written = settled.write(df)
     assert sorted(written) == ["settled/markets/month=2025-12/part.parquet", "settled/markets/month=2026-11/part.parquet"]
     text = "\n".join(settled.summary(df, c.calls))
     assert "3 settled markets" in text
-    assert "3 markets had a side asking 97-99c on their last full day; 1 of those lost (33.3%)" in text
-    assert "| KXWTIMAX-26NOV-T70 | no | 0.99 | yes |" in text
+    assert "Results: yes 2, no 1" in text
 
 
 def test_db_local_views(tmp_path):

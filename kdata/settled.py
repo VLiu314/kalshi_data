@@ -8,10 +8,11 @@ settled before the historical cutoff, GET /markets?status=settled for those afte
 
     settled/markets/month=YYYY-MM/part.parquet
 
-Each row has every API field (prices as floats) plus group, series_ticker, source, settled_at and
-prev_fav_side / prev_fav_ask: the favorite side and its ask on the day before close, from the API's
-previous_yes_ask / previous_yes_bid fields. That gives a first look at how often 97c+ favorites lose,
-without pulling price history.
+Each row has every API field (prices as floats) plus group, series_ticker, source and settled_at.
+
+Note: the `previous_*` price fields on settled markets do not hold the last pre-close price (a first test
+showed whole strike ladders "at 99c" losing), so they can't be used to measure how often 97c+ favorites
+lose. That needs real price history (candlesticks), the optional check in the plan.
 """
 from __future__ import annotations
 
@@ -28,34 +29,11 @@ from .snapshot import all_series, upload
 
 log = logging.getLogger("settled")
 
-SETUP_MIN = 0.97
-
-
-def prev_favorite(r: dict) -> tuple[str | None, float | None]:
-    """Favorite side and its ask on the previous day: YES ask = previous_yes_ask, NO ask = 1 - previous_yes_bid."""
-    ya = r.get("previous_yes_ask_dollars")
-    yb = r.get("previous_yes_bid_dollars")
-    na = round(1 - yb, 4) if yb not in (None, 0) else None
-    best = (None, None)
-    for side, ask in (("yes", ya), ("no", na)):
-        if ask is not None and 0 < ask < 1 and (best[1] is None or ask > best[1]):
-            best = (side, ask)
-    return best
-
-
-def won(side: str | None, result: str | None) -> bool | None:
-    if side is None or result not in ("yes", "no"):
-        return None
-    return side == result
-
-
 def rows_for(raw: list[dict], source: str, group: str, series: str) -> list[dict]:
     out = []
     for m in raw:
         r = parse_record(m)
-        side, ask = prev_favorite(r)
-        r.update(group=group, series_ticker=series, source=source, prev_fav_side=side, prev_fav_ask=ask,
-                 prev_fav_won=won(side, r.get("result")))
+        r.update(group=group, series_ticker=series, source=source)
         out.append(r)
     return out
 
@@ -94,20 +72,8 @@ def summary(df: pd.DataFrame, calls: int) -> list[str]:
     by = df.groupby("group").agg(markets=("ticker", "size"), first=("settled_at", "min"), last=("settled_at", "max"))
     lines += ["| group | settled markets | earliest | latest |", "| --- | --- | --- | --- |"]
     lines += [f"| {g} | {r.markets:,} | {r.first:%Y-%m-%d} | {r.last:%Y-%m-%d} |" for g, r in by.iterrows()]
-    fav = df[(df["prev_fav_ask"].fillna(0) >= SETUP_MIN) & df["prev_fav_won"].notna()]
-    if len(fav):
-        lost = fav[~fav["prev_fav_won"].astype(bool)]
-        lines += ["", "## Favorites at 97c+ the day before close", "",
-                  f"{len(fav):,} markets had a side asking 97-99c on their last full day; {len(lost):,} of those "
-                  f"lost ({len(lost) / len(fav):.1%}). Break-even at 97c is about 3% before fees.", "",
-                  "| group | markets | lost | loss rate |", "| --- | --- | --- | --- |"]
-        g = fav.assign(lost=~fav["prev_fav_won"].astype(bool)).groupby("group").agg(n=("ticker", "size"),
-                                                                                     lost=("lost", "sum"))
-        lines += [f"| {k} | {r.n:,} | {r.lost:,} | {r.lost / r.n:.1%} |" for k, r in g.iterrows()]
-        if len(lost):
-            lines += ["", "Losses:", "", "| ticker | side | ask | result |", "| --- | --- | --- | --- |"]
-            lines += [f"| {r.ticker} | {r.prev_fav_side} | {r.prev_fav_ask:.2f} | {r.result} |"
-                      for r in lost.sort_values("settled_at", ascending=False).head(25).itertuples()]
+    res = df["result"].fillna("").replace("", "none").value_counts()
+    lines += ["", "Results: " + ", ".join(f"{k} {v:,}" for k, v in res.items())]
     return lines
 
 

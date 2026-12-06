@@ -12,8 +12,8 @@ R2 sync with boto3, retry helpers, offline tests with recorded responses and a m
 | PR | What | State |
 | --- | --- | --- |
 | 1 | Scaffold, Kalshi client, fees, R2 connection, CI and smoke test | merged |
-| 2 | Daily watchlist snapshot + orderbooks at 95c+, weekly discovery scan | this PR |
-| 3 | Settled markets and results, DuckDB views, checks, failure alerts | planned |
+| 2 | Daily watchlist snapshot + orderbooks at 95c+, weekly discovery scan | merged |
+| 3 | Settled markets and results, DuckDB views, checks, failure alerts | this PR |
 | 4 | Near-close watcher (hourly within 48h, every minute in the last hour) | planned |
 | 5 | Underlying data per series (WTI, DOGE, YouTube views) | planned |
 
@@ -30,10 +30,14 @@ kdata/
   markets.py  market/orderbook objects -> flat rows; favorite side, ask and size at the ask
   watchlist.py  loads watchlist.toml (series tickers and/or title patterns)
   snapshot.py daily watchlist snapshot and weekly discovery scan
+  settled.py  settled markets and results for the watchlist series (weekly)
+  db.py       DuckDB views over every table, from R2 or a local copy; `update.py query`
+  validate.py snapshot checks (empty, duplicates, prices outside 0-1, missing books, big drops)
+  alert.py    SMTP email alerts (same settings as investr_data's 13f_tracker)
   find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown
 watchlist.toml  the series pulled every day
-update.py     entry point: snapshot | discover | find | smoke
+update.py     entry point: snapshot | discover | settled | query | find | smoke
 cloudflare/dispatch_worker.js  starts the daily workflow on time
 tests/        pytest; fixtures are shaped after Kalshi's documented responses
 ```
@@ -69,12 +73,37 @@ python -m pytest -q tests               # also needs: pip install pytest "moto[s
 | `snapshots/markets/dt=YYYY-MM-DD/part.parquet` | open market in a watchlist series: every API field, plus `group`, `fav_side`, `fav_ask`, `fav_ask_size`, `snapshot_ts` |
 | `snapshots/orderbooks/dt=YYYY-MM-DD/part.parquet` | price level of a market whose favorite side asks 95c+: `ticker`, `side` (of the bid), `price`, `contracts`, `rank` |
 | `discovery/dt=YYYY-MM-DD/part.parquet` | (Mondays) market outside the watchlist, not a combo or sports, asking 97-99c with size |
+| `settled/markets/month=YYYY-MM/part.parquet` | (Mondays) settled market in a watchlist series, with `result` and `settled_at` |
+| `state/runs/*.json` | run log: files written, API calls, market count, check problems |
 
 `dt` is the New York date. The favorite side is the side with the higher tradable ask; an ask of 1.00 only means
 nobody bids the other side, so it is ignored. Size at the NO ask is the size of the best YES bid.
 
 To add series, edit `watchlist.toml`. To find tickers, run the **smoke** workflow with `run` set to e.g.
 `find doge "view count"`. For on-time starts, set up `cloudflare/dispatch_worker.js` (steps in the file).
+
+## Querying
+
+```python
+from kdata import db
+con = db.connect()              # reads R2 directly (needs the four R2_* variables)
+con = db.connect(local=True)    # or: pull changed files into data/ first, then read locally
+con.execute("""
+    select dt, ticker, fav_side, fav_ask, fav_ask_size, close_time
+    from markets
+    where fav_ask >= 0.97 and dt = (select max(dt) from markets)
+    order by close_time
+""").df()
+```
+
+Views: `series`, `events`, `markets`, `orderbooks`, `discovery`, `settled` (partition columns `dt` / `month`).
+From the command line: `python update.py query "select ..."`, or the smoke workflow's `run` input.
+
+## Alerts
+
+If a daily step fails or the snapshot checks trip, the workflow goes red and emails you, once these secrets are
+set (copy them from investr_data): `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_TO`, optional
+`EMAIL_FROM`. Without them the alert step only logs. GitHub also emails failed scheduled runs by default.
 
 ## Kalshi API notes
 
@@ -86,4 +115,6 @@ To add series, edit `watchlist.toml`. To find tickers, run the **smoke** workflo
 - Markets settled before `GET /historical/cutoff`'s `market_settled_ts` are only in `/historical/markets`.
 - Authenticated traffic is metered in tokens (Basic: 200 read tokens/s, about 20 requests/s). Anonymous limits are not
   published, so the client throttles itself to 5 requests/s (`KALSHI_RPS`).
+- The `previous_*` price fields on settled markets are not the last pre-close price; don't use them for
+  win/loss-rate checks.
 - Taker fee = round_up(0.07 x M x C x P x (1 - P)); 100 contracts at 97c pay $0.21, and 1 contract pays $0.01.
