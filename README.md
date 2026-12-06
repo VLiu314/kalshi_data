@@ -14,8 +14,8 @@ R2 sync with boto3, retry helpers, offline tests with recorded responses and a m
 | 1 | Scaffold, Kalshi client, fees, R2 connection, CI and smoke test | merged |
 | 2 | Daily watchlist snapshot + orderbooks at 95c+, weekly discovery scan | merged |
 | 3 | Settled markets and results, DuckDB views, checks, failure alerts | merged |
-| 4 | Morning screen email: watchlist markets at 97c+ with liquidity, closing within 48h | this PR |
-| 5 | Underlying data per series (WTI, DOGE, YouTube views) | planned |
+| 4 | Morning screen email: watchlist markets at 97c+ with liquidity, closing within 48h | merged |
+| 5 | Underlying prices (DOGE, WTI) with strike distance and model odds in the screen | this PR |
 
 ## Layout
 
@@ -34,11 +34,12 @@ kdata/
   db.py       DuckDB views over every table, from R2 or a local copy; `update.py query`
   validate.py snapshot checks (empty, duplicates, prices outside 0-1, missing books, big drops)
   alert.py    SMTP email alerts (same settings as investr_data's 13f_tracker)
+  underlying.py DOGE (Coinbase) and WTI (Kalshi's own settled KXWTI values) prices; strike distance model
   screen.py   morning screen: email / phone push of the markets to watch today, with orderbook depth
   find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown
 watchlist.toml  the series pulled every day
-update.py     entry point: snapshot | discover | settled | screen | query | find | smoke
+update.py     entry point: snapshot | discover | settled | underlying | screen | query | find | smoke
 cloudflare/dispatch_worker.js  starts the daily workflow on time
 tests/        pytest; fixtures are shaped after Kalshi's documented responses
 ```
@@ -89,7 +90,9 @@ Right after the daily snapshot (~5:47 am ET), `update.py screen` sends one messa
 that meet the `[rules]` in `watchlist.toml` (default: favorite side asking 0.97-0.99, at least 10 contracts at
 that ask, closing within 48 hours), soonest close first. Each line shows the size at the best ask, the contracts
 offered from 0.97 up to 0.99 in the orderbook, what they cost and what they pay after taker fees if the market
-settles your way. On Mondays it adds the discovery scan's markets outside the watchlist. It is sent every day,
+settles your way. For DOGE and WTI markets it adds a line like
+`WTI 83.27 now; strike 86.99 is 1.6 SD away over 1.0 days; model: NO wins 94.0%` (see Underlying prices below).
+On Mondays it adds the discovery scan's markets outside the watchlist. It is sent every day,
 also when nothing qualifies, so a missing message means the run broke. It goes to whichever is set up:
 
 - **Email:** the `SMTP_*` / `EMAIL_TO` secrets below.
@@ -98,6 +101,23 @@ also when nothing qualifies, so a missing message means the run broke. It goes t
 
 Resend or preview: run the **daily** workflow with command `screen` (and `force` to resend), or the **smoke**
 workflow with `run` set to `screen --push --dry-run`.
+
+## Underlying prices
+
+`update.py underlying` runs just before the screen and writes `underlying/bars/dt=YYYY-MM-DD/part.parquet`:
+
+- **DOGE:** Coinbase DOGE-USD candles, hourly for 35 days and daily for 400. Kalshi settles on CF Benchmarks'
+  DOGE index (per-minute values with the top and bottom 20% trimmed); Coinbase feeds that index, and its raw
+  hourly high/low runs a little wider than it.
+- **WTI:** the ICE front-month settles themselves, read from Kalshi's settled KXWTI markets (`expiration_value`,
+  one per trading day, about two months back), plus today's level implied from the next KXWTI event (the strike
+  where the YES mid crosses 50c). Yahoo CL=F is the fallback; Yahoo, Stooq and FRED all refuse GitHub's servers
+  most of the time.
+
+The model is deliberately simple: lognormal with no drift and 60-day daily volatility; for "ever above/below"
+markets (monthly/annual highs and lows) it uses the high/low since the market opened and the reflection
+principle (chance of touching = 2 x chance of ending past the strike). WTI max/min count trading-day settles
+only. Treat it as a sanity check on the 97c+ price, not as a price.
 
 ## Querying
 
