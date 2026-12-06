@@ -79,7 +79,8 @@ def setups_table(df: pd.DataFrame, n: int = 25) -> list[str]:
         return ["No markets at 97c or more.", ""]
     lines = ["| ticker | side | ask | size at ask | closes in (h) |", "| --- | --- | --- | --- | --- |"]
     for _, r in s.iterrows():
-        lines.append(f"| {r['ticker']} | {r['fav_side']} | {r['fav_ask']:.2f} | {r['fav_ask_size']:,.0f} | "
+        size = f"{r['fav_ask_size']:,.0f}" if r["fav_ask_size"] >= 10 else f"{r['fav_ask_size']:.2f}"
+        lines.append(f"| {r['ticker']} | {r['fav_side']} | {r['fav_ask']:.2f} | {size} | "
                      f"{r['hours_to_close']:,.1f} |")
     return lines + [""]
 
