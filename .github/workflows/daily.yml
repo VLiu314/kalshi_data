@@ -1,0 +1,84 @@
+name: daily
+
+# Every morning (~5:47 am ET in winter, 6:47 am in summer): snapshot every open market in the
+# watchlist.toml series, plus full orderbooks for markets whose favorite side asks 95c or more, and
+# upload them to R2. On Mondays it also runs the discovery scan of everything else (no combos, no
+# sports). A run skips the snapshot if today's is already in R2, so a late GitHub cron and the
+# Cloudflare Worker (cloudflare/dispatch_worker.js) can both fire without doubling up.
+on:
+  schedule:
+    - cron: "47 10 * * *"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "what to run"
+        type: choice
+        options: [snapshot, discover, both]
+        default: snapshot
+      force:
+        description: "redo today's snapshot even if it is already in R2"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install
+        run: pip install -r requirements.txt pytest "moto[s3]"
+
+      - name: Tests
+        run: python -m pytest -q tests
+
+      - name: Decide what to run
+        id: plan
+        env:
+          COMMAND: ${{ github.event.inputs.command || 'snapshot' }}
+        run: |
+          DOW=$(TZ=America/New_York date +%u)   # 1 = Monday
+          SNAP=false; DISC=false
+          case "$COMMAND" in
+            snapshot) SNAP=true ;;
+            discover) DISC=true ;;
+            both) SNAP=true; DISC=true ;;
+          esac
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$DOW" = "1" ]; then DISC=true; fi
+          echo "snapshot=$SNAP" >> "$GITHUB_OUTPUT"
+          echo "discover=$DISC" >> "$GITHUB_OUTPUT"
+
+      - name: Watchlist snapshot
+        if: steps.plan.outputs.snapshot == 'true'
+        env:
+          FORCE: ${{ github.event.inputs.force == 'true' && '--force' || '' }}
+        run: |
+          set -o pipefail
+          python update.py snapshot --push $FORCE | tee snapshot.md
+          cat snapshot.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Discovery scan
+        if: steps.plan.outputs.discover == 'true'
+        run: |
+          set -o pipefail
+          python update.py discover --push | tee discover.md
+          cat discover.md >> "$GITHUB_STEP_SUMMARY"

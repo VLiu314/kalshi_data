@@ -10,8 +10,8 @@ on:
         description: "page through every open market and count them"
         type: boolean
         default: true
-      find:
-        description: "instead of the smoke test, search series by keyword, e.g. 'doge wti \"view count\"'"
+      run:
+        description: "instead of the smoke test, run update.py with these args (nothing is uploaded unless you add --push), e.g. 'find doge wti' or 'snapshot'"
         required: false
         default: ""
   pull_request:
@@ -47,17 +47,17 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
 
-      - name: Find series
-        if: github.event.inputs.find != ''
+      - name: Run a command
+        if: github.event.inputs.run != ''
         env:
-          FIND: ${{ github.event.inputs.find }}
+          RUN: ${{ github.event.inputs.run }}
         run: |
           set -o pipefail
-          python update.py find --query "$FIND" | tee find.md
-          cat find.md >> "$GITHUB_STEP_SUMMARY"
+          python -c 'import shlex, sys, os, update; sys.exit(update.main(shlex.split(os.environ["RUN"])))' | tee out.md
+          cat out.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke test
-        if: github.event.inputs.find == ''
+        if: github.event.inputs.run == ''
         env:
           COUNT: ${{ github.event_name == 'pull_request' || github.event.inputs.count == 'true' }}
         run: |

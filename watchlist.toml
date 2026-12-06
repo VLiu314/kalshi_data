@@ -1,0 +1,30 @@
+# Series pulled every day by `python update.py snapshot`. Use Kalshi *series* tickers, which stay the same
+# from month to month while event names ("... in November") change. Find tickers with
+# `python update.py find KEYWORD` or the smoke workflow's "find" input.
+#
+# Each [[group]] takes `series` (exact tickers) and/or `title_contains` (case-insensitive match on the
+# series title, so new series of the same kind are picked up automatically). `note` is for you.
+
+[[group]]
+name = "DOGE"
+series = ["KXDOGEMINMON", "KXDOGEMAXMON", "KXDOGEMINY", "KXDOGEMAXY"]
+note = "Monthly/annual low and high. Settles on a trimmed mean of the price, per the market rules."
+
+[[group]]
+name = "WTI"
+series = ["KXWTIMAX", "KXWTIMIN", "KXWTIW", "KXWTI"]
+note = "Highs/lows on front-month settle, weekly and daily settle levels."
+
+[[group]]
+name = "YouTube views"
+series = ["KXYTVIEWSW", "KXYTVIEWSHIGH", "KXYTVIEWSD"]
+note = "Highest daily view count per artist, weekly and monthly; daily views."
+
+[[group]]
+name = "Strait of Hormuz"
+series = ["KXMAXSHIPSHORMUZ", "KXHORMUZPEAK", "KXHORMUZWEEKLY", "KXHORMUZMAX", "KXHORMUZAVG"]
+
+[[group]]
+name = "Credit card spend"
+title_contains = ["Credit Card Spend", "credit card spend array"]
+note = "Klarna, Best Buy and ~60 other companies' card-spend series."
