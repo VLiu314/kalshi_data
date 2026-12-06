@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import remote, store, watchlist
+from . import remote, store, validate, watchlist
 from .client import Client, parse_record
 from .markets import book_rows, market_rows
 
@@ -87,7 +87,7 @@ def setups_table(df: pd.DataFrame, n: int = 25) -> list[str]:
 
 # ---- daily snapshot ----
 
-def snapshot(c: Client, dt: str, now: datetime) -> tuple[list[str], list[str]]:
+def snapshot(c: Client, dt: str, now: datetime, prev_markets: int | None = None) -> tuple[list[str], list[str]]:
     written: list[str] = []
     series = all_series(c)
     _write(series_frame(series), "ref/series.parquet", written)
@@ -115,10 +115,14 @@ def snapshot(c: Client, dt: str, now: datetime) -> tuple[list[str], list[str]]:
     books = book_rows(c.orderbooks(cand), snapshot_ts=ts) if cand else book_rows([], snapshot_ts=ts)
     _write(books, store.partition("snapshots/orderbooks", dt), written)
 
+    problems = validate.check_snapshot(markets, books, cand, prev_markets)
+    snapshot.last = {"markets": len(markets), "orderbooks": len(cand), "problems": problems}
     markets["hours_to_close"] = _hours_to_close(markets, now) if len(markets) else []
     lines = [f"# Watchlist snapshot {dt}", "",
              f"{len(wl)} watchlist series, {len(markets):,} open markets, {len(cand)} orderbooks (95c+), "
              f"{c.calls} API calls.", ""]
+    if problems:
+        lines += ["**Checks failed:**", ""] + [f"- {p}" for p in problems] + [""]
     if missing:
         lines += [f"Not found on Kalshi (check the ticker): {', '.join(missing)}", ""]
     if len(markets):
@@ -128,6 +132,9 @@ def snapshot(c: Client, dt: str, now: datetime) -> tuple[list[str], list[str]]:
         lines += [f"| {k} | {r.series} | {r.open_markets:,} | {r.at_97c_plus:,} |" for k, r in g.iterrows()]
         lines += ["", "## 97c+ setups, soonest close first", ""] + setups_table(markets)
     return written, lines
+
+
+snapshot.last = {}
 
 
 # ---- weekly discovery ----
@@ -184,15 +191,20 @@ def main(argv=None, command: str = "snapshot") -> int:
         print(f"Snapshot for {dt} is already in R2; nothing to do (use --force to redo it).")
         return 0
     c = Client()
-    written, lines = (snapshot if command == "snapshot" else discover)(c, dt, now)
+    if command == "snapshot":
+        written, lines = snapshot(c, dt, now, validate.previous_count(dt) if a.push else None)
+        extra = snapshot.last
+    else:
+        written, lines = discover(c, dt, now)
+        extra = {}
     if a.push:
         upload(written)
     store.write_json({"command": command, "dt": dt, "finished": datetime.now(timezone.utc), "files": written,
-                      "api_calls": c.calls}, store.DATA / f"state/runs/{command}-{dt}.json")
+                      "api_calls": c.calls, **extra}, store.DATA / f"state/runs/{command}-{dt}.json")
     if a.push:
         upload([f"state/runs/{command}-{dt}.json"])
     print("\n".join(lines))
-    return 0
+    return 1 if extra.get("problems") else 0
 
 
 def main_discover(argv=None) -> int:
