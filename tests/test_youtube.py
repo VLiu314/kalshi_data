@@ -95,7 +95,9 @@ def test_update_channels_searches_once_and_honors_overrides(tmp_path, monkeypatc
     wl = tmp_path / "wl.toml"
     wl.write_text('[youtube.channels]\n"Drake" = "UCdrake"\n')
     monkeypatch.setattr(watchlist, "PATH", wl)
-    store.write_json({"TAY": {"artist": "Taylor Swift", "channel_id": "UCtay"}}, tmp_path / yt.CHANNELS_STATE)
+    store.write_json({"TAY": {"artist": "Taylor Swift", "channel_id": "UCtay"},
+                      "BAD": {"artist": "Bad Bunny", "channel_id": "UCtopic", "channel_title": "Bad Bunny - Topic",
+                              "source": "search"}}, tmp_path / yt.CHANNELS_STATE)
     calls = []
 
     class R:
@@ -107,7 +109,8 @@ def test_update_channels_searches_once_and_honors_overrides(tmp_path, monkeypatc
 
     def get(url, params=None, headers=None, **k):
         calls.append((url, params, headers))
-        return R({"items": [{"id": {"channelId": "UCbad"}, "snippet": {"channelId": "UCbad", "title": "Bad Bunny"}}]})
+        return R({"items": [{"id": {"channelId": "UCtopic"}, "snippet": {"channelId": "UCtopic", "title": "Bad Bunny - Topic"}},
+                            {"id": {"channelId": "UCbad"}, "snippet": {"channelId": "UCbad", "title": "Bad Bunny"}}]})
 
     ch, notes = yt.update_channels({"TAY": "Taylor Swift", "DRA": "Drake", "BAD": "Bad Bunny"}, "k", False, get)
     assert len(calls) == 1 and calls[0][1]["q"] == "Bad Bunny" and calls[0][2] == {"X-Goog-Api-Key": "k"}

@@ -101,13 +101,20 @@ def _api(path: str, params: dict, key: str, get=http.get) -> dict:
     return get(f"{API}/{path}", params=params, headers={"X-Goog-Api-Key": key}).json()
 
 
+def is_topic(title: str | None) -> bool:
+    """YouTube's auto-generated "Artist - Topic" channels hold art tracks, not the artist's videos."""
+    return (title or "").rstrip().endswith("- Topic")
+
+
 def find_channel(name: str, key: str, get=http.get) -> dict | None:
-    body = _api("search", {"part": "snippet", "type": "channel", "q": name, "maxResults": 1}, key, get)
+    """The artist's own channel: the first search hit that isn't an auto-generated "- Topic" channel."""
+    body = _api("search", {"part": "snippet", "type": "channel", "q": name, "maxResults": 5}, key, get)
     items = body.get("items") or []
-    if not items:
+    pick = next((it for it in items if not is_topic(it["snippet"].get("title"))), items[0] if items else None)
+    if not pick:
         return None
-    s = items[0]["snippet"]
-    return {"channel_id": s.get("channelId") or items[0]["id"]["channelId"], "channel_title": s.get("title")}
+    s = pick["snippet"]
+    return {"channel_id": s.get("channelId") or pick["id"]["channelId"], "channel_title": s.get("title")}
 
 
 def channel_views(ids: list[str], key: str, get=http.get) -> dict[str, float]:
@@ -159,7 +166,7 @@ def update_channels(artists: dict[str, str], key: str, use_r2: bool, get=http.ge
             if known.get(code, {}).get("channel_id") != fixed[name]:
                 known[code] = {"artist": name, "channel_id": fixed[name], "channel_title": None, "source": "override"}
             continue
-        if code in known:
+        if code in known and not (known[code].get("source") == "search" and is_topic(known[code].get("channel_title"))):
             continue
         try:
             ch = find_channel(name, key, get)
