@@ -42,7 +42,7 @@ _SHORT = [(r"\s*USD/Bbl", ""), (r"crude oil settlement price ", ""), (r"\bcrude 
 def label(title: str, sub: str = "") -> str:
     """Short market name, e.g. 'Will the WTI crude oil settlement price be above 85.99 USD/Bbl on Dec 7, 2026?'
     -> 'WTI > 85.99 on Dec 7'."""
-    t = re.sub(r"^Will (the )?", "", (title or "").strip()).rstrip("?").strip()
+    t = re.sub(r"^Will (the |there )?", "", (title or "").strip()).rstrip("?").strip()
     for pat, rep in _SHORT:
         t = re.sub(pat, rep, t)
     t = t.strip()
