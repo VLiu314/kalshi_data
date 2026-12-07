@@ -45,6 +45,14 @@ DEFAULT_RULES = {"ask_min": 0.97, "ask_max": 0.99, "min_contracts": 10, "max_hou
 CC_TOP = 15
 
 
+def labels() -> dict[str, str]:
+    """[labels] in watchlist.toml: series ticker -> short name for the email."""
+    import tomllib
+
+    with open(watchlist.PATH, "rb") as f:
+        return {str(k).upper(): str(v) for k, v in tomllib.load(f).get("labels", {}).items()}
+
+
 def rules() -> dict:
     import tomllib
 
@@ -150,21 +158,26 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
 
     head = (f"Favorite side asking {r['ask_min']:.2f}-{r['ask_max']:.2f} with ${r['min_profit']:g}+ profit up to 0.99, "
             f"closing within {r['max_hours_to_close']} h (card spend: any close date, model {r['cc_min_model']:.0%}+). "
-            f"{len(markets):,} open watchlist markets, {now.astimezone(NY):%a %b %-d %H:%M} ET.")
+            f"{len(markets):,} open watchlist markets. Prices as of {as_of(markets, now)}.")
     titles = series_titles(use_r2)
+    events = load(store.partition("ref/events", dt), use_r2)
+    subs = dict(zip(events["event_ticker"], events["sub_title"])) \
+        if events is not None and {"event_ticker", "sub_title"} <= set(events.columns) else {}
+    kw = dict(labels=labels(), event_subs=subs, year=str(now.astimezone(NY).year))
     sections = []
     if len(h):
         for g, gdf in h.groupby(h["group"].fillna("Other") if "group" in h else pd.Series("Watchlist", h.index)):
-            sections.append((str(g), report.rows(gdf.sort_values("depth_profit", ascending=False), titles, note)))
+            sections.append((str(g), report.rows(gdf.sort_values("depth_profit", ascending=False), titles, note,
+                                                 **kw)))
     else:
         sections.append(("Watchlist", []))
     if len(cc):
         sections.append(("Credit card spend (Carbon Arc model, any close date)",
-                         report.rows(cc.sort_values("depth_profit", ascending=False), titles, note)))
+                         report.rows(cc.sort_values("depth_profit", ascending=False), titles, note, **kw)))
     if len(dh):
         top = dh.sort_values("depth_profit", ascending=False).head(DISCOVERY_TOP)
         sections.append((f"Outside the watchlist (Monday scan): top {len(top)} of {len(dh)} by profit",
-                         report.rows(top, titles, note)))
+                         report.rows(top, titles, note, **kw)))
     notes = report.load_notes()
     if len(h):
         subject = f"Kalshi screen {dt}: {len(h)} watchlist market(s) at {r['ask_min']:.2f}+ with liquidity"
@@ -175,6 +188,14 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
     if len(dh):
         subject += f" (+{len(dh)} outside)"
     return subject, report.text(head, sections, notes), report.html(head, sections, notes), len(h)
+
+
+def as_of(markets: pd.DataFrame, now: datetime) -> str:
+    """When the snapshot's prices were read (its snapshot_ts), in New York time."""
+    ts = pd.to_datetime(markets["snapshot_ts"], utc=True, errors="coerce").max() \
+        if "snapshot_ts" in markets else pd.NaT
+    t = (pd.Timestamp(now) if pd.isna(ts) else ts).tz_convert(NY)
+    return f"{t:%a %b %-d, %-I:%M %p} ET"
 
 
 def note(x) -> str:

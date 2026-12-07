@@ -180,7 +180,7 @@ def project(ent: pd.DataFrame, month: str) -> dict | None:
 
 def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.DataFrame | None) -> pd.DataFrame:
     df = markets.copy()
-    for c in ("cc_line", "p_fav"):
+    for c in ("cc_line", "p_fav", "basis"):
         if c not in df:
             df[c] = None
     if prisms is None or prisms.empty or df.empty or "rules_primary" not in df:
@@ -216,6 +216,8 @@ def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.Data
         p0 = projs[0]
         line = (f"Carbon Arc {label}: {p0['days_known']}/{p0['days']} days in (data through {p0['through']}), "
                 f"month so far {partial:.1f} index pts, projected final {final:.1f}")
+        df.at[i, "basis"] = (f"proj {final:.1f}" + (f" ± {sd:.1f}" if sd else "")
+                             + f" ({p0['days_known']}/{p0['days']} days in)")
         if sd:
             z = (final - float(k)) / sd
             line += f" (SD {sd:.1f}); strike {float(k):g} is {abs(z):.1f} SD {'below' if z > 0 else 'above'}"

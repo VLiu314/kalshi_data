@@ -1,8 +1,9 @@
 """Render the morning screen: one table per section, as HTML (with clickable Kalshi links) and plain text.
 
-Columns: Market (linked to its Kalshi page, with a small note on the underlying under it), Side, Price (best
-ask), Model (chance the side wins), Edge (model minus price, in points), Size (contracts offered from the best
-ask up to 0.99), Profit ($ those pay after fees if right), Closes.
+Columns: Market (a short name such as "WTI > $89.99, Dec 8", linked to its Kalshi page; see label()), Side,
+Price (best ask), Model (chance the side wins), Edge (model minus price, in points), Size (contracts offered from
+the best ask up to 0.99), Profit ($ those pay after fees if right), Closes, and in HTML a short Basis (what the
+model rests on). The plain-text version keeps the URL and the full note under each row.
 
 The "How to read this" section at the bottom comes from email_notes.md at the repo root: one "## Heading" per
 note, then its text. Add a note there and it shows up in the next email.
@@ -20,6 +21,7 @@ from . import store
 
 NOTES = store.ROOT / "email_notes.md"
 COLS = ["Market", "Side", "Price", "Model", "Edge", "Size", "Profit", "Closes"]
+HTML_COLS = COLS + ["Basis"]
 
 
 def slug(text: str) -> str:
@@ -34,20 +36,75 @@ def market_url(series_ticker: str, event_ticker: str, series_title: str | None) 
     return f"https://kalshi.com/markets/{st}/{s}/{str(event_ticker).lower()}"
 
 
-_SHORT = [(r"\s*USD/Bbl", ""), (r"crude oil settlement price ", ""), (r"\bcrude oil ", ""),
-          (r"credit card spend index for the United States", "card spend"), (r"\b(be |have )?above\b", ">"),
-          (r"\b(be |have )?below\b", "<"), (r",? 20\d\d\b", ""), (r"\s+", " ")]
+_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December"]
+# Kalshi's yes_sub_title ("Above 99", "$115.01 or above", "At least 5") -> an operator
+_OPS = [(r"^(?:Above|More than)\s+", "> "), (r"^(?:Below|Less than)\s+", "< "), (r"^At least\s+", "≥ "),
+        (r"^At most\s+", "≤ "), (r"^(.+?)\s+or (?:above|more)$", r"≥ \1"), (r"^(.+?)\s+or (?:below|less)$", r"≤ \1")]
+# the period, when there is no event sub_title (discovery markets): first match in the market title
+_PERIOD = [r"\bfrom (.+? to .+?\d{4})", r"\bduring (.+?\d{4})", r"\bon ([A-Z][a-z]{2,8} \d{1,2}, \d{4})",
+           r"\bFed's ([A-Z][a-z]{2,8} \d{1,2}, \d{4}) meeting", r"\bat their ([A-Z][a-z]+ \d{4}) meeting",
+           r"\b(?:for|in) ((?:[A-Z][a-z]+ )?\d{4})\b", r"\bby (?:11:59 PM ET on )?([A-Z][a-z]{2,8} \d{1,2}, \d{4})"]
+# a name read from the market title; group 1 is the company/artist
+_NAMES = [(r"^Will (?:the )?(.+?) credit card spend index\b", "{} card spend"),
+          (r"^Will (?:the )?(.+?) Array level\b", "{} array"),
+          (r"^Will (.+?) have \S+ (?:than )?\S+ daily views at any point\b", "{} top day"),
+          (r"^Will (.+?) have \S+ (?:than )?\S+ daily views\b", "{} daily views")]
+_COMPANY = [r"^The\s+", r",?\s+Inc\.?$", r",?\s+(?:Co|Corporation|Company|Companies|Group|International)$",
+            r"\s+(?:Co|Inc\.?)$"]
+_SERIES = [(r"^Traffic through the (.+)$", r"\1 traffic")]
 
 
-def label(title: str, sub: str = "") -> str:
-    """Short market name, e.g. 'Will the WTI crude oil settlement price be above 85.99 USD/Bbl on Dec 7, 2026?'
-    -> 'WTI > 85.99 on Dec 7'."""
-    t = re.sub(r"^Will (the |there )?", "", (title or "").strip()).rstrip("?").strip()
-    for pat, rep in _SHORT:
-        t = re.sub(pat, rep, t)
-    t = t.strip()
-    t = t[0].upper() + t[1:] if t else (sub or "")
-    return t if len(t) <= 90 else t[:87] + "..."
+def period(text: str, year: str = "") -> str:
+    """'November 30, 2026 - December 6, 2026' -> 'Nov 30 - Dec 6'; 'Dec 8, 2026' -> 'Dec 8'; 'December 2026' ->
+    'Dec'; 'In 2026' -> '2026'. `year` is dropped when something else is left."""
+    t = re.sub(r"^(?:[Ii]n|[Dd]uring|after) ", "", (text or "").strip())
+    t = re.sub(r"\s+(?:-|to)\s+", " - ", t)
+    for full in _MONTHS:
+        t = re.sub(rf"\b{full}\b", full[:3], t)
+    if year:
+        t = re.sub(rf",?\s*\b{year}\b", "", t).strip(" ,") or t
+    return t
+
+
+def short_name(title: str, series_title: str = "", override: str = "") -> str:
+    if override:
+        return override
+    for pat, fmt in _NAMES:
+        m = re.match(pat, title or "")
+        if m:
+            who = m.group(1)
+            for c in _COMPANY:
+                who = re.sub(c, "", who).strip()
+            return fmt.format(who)
+    name = series_title or ""
+    for pat, rep in _SERIES:
+        name = re.sub(pat, rep, name)
+    return name[:1].upper() + name[1:]
+
+
+def label(title: str, sub: str = "", series_title: str = "", override: str = "", event_sub: str = "",
+          year: str = "") -> str:
+    """'<name> <condition>, <period>', built from Kalshi's own fields: e.g. 'WTI > $85.99, Dec 7',
+    'Taylor Swift top day > 13M, Nov 30 - Dec 6', 'Klarna card spend > 92.5, Dec', 'Fed meeting: Fed maintains
+    rate, Dec'. The name is the [labels] override for the series, else read from the title, else the series title."""
+    title, sub = (title or "").strip(), (sub or "").strip()
+    name = short_name(title, series_title, override)
+    cond = period(sub)
+    for pat, rep in _OPS:
+        if re.search(pat, cond):
+            cond = re.sub(pat, rep, cond)
+            break
+    ev = event_sub.split(": ", 1)[-1].strip() if event_sub else ""
+    if not ev:
+        m = next((m for m in (re.search(p, title) for p in _PERIOD) if m), None)
+        ev = m.group(1) if m else ""
+    per = period(ev, year)
+    if not name:   # nothing better: the trimmed question
+        t = re.sub(r"^Will (the |there )?", "", title).rstrip("?").strip()
+        return (t[:1].upper() + t[1:])[:80] or sub
+    out = f"{name}{' ' if cond[:1] in '<>≤≥' else ': '}{cond}" if cond else name
+    return f"{out}, {per}" if per else out
 
 
 def _num(v):
@@ -68,7 +125,11 @@ def closes(hours: float) -> str:
     return f"{hours:.1f} h" if hours < 48 else f"{hours / 24:.1f} d"
 
 
-def rows(df: pd.DataFrame, series_titles: dict[str, str], note) -> list[dict]:
+def rows(df: pd.DataFrame, series_titles: dict[str, str], note, labels: dict[str, str] | None = None,
+         event_subs: dict[str, str] | None = None, year: str = "") -> list[dict]:
+    """labels: series ticker -> short name ([labels] in watchlist.toml); event_subs: event ticker -> Kalshi's
+    event sub_title ("Dec 8, 2026", "Taylor Swift: December 2026"), used for the period."""
+    labels, event_subs = labels or {}, event_subs or {}
     out = []
     for x in df.itertuples():
         model = _num(getattr(x, "p_fav", None))
@@ -76,9 +137,11 @@ def rows(df: pd.DataFrame, series_titles: dict[str, str], note) -> list[dict]:
         et = _str(getattr(x, "event_ticker", None)) or str(x.ticker).rsplit("-", 1)[0]
         st = _str(getattr(x, "series_ticker", None)) or et.split("-")[0]
         out.append({
-            "label": label(_str(getattr(x, "title", "")), _str(getattr(x, "yes_sub_title", ""))) or x.ticker,
+            "label": label(_str(getattr(x, "title", "")), _str(getattr(x, "yes_sub_title", "")),
+                           series_titles.get(st, ""), labels.get(st, ""), _str(event_subs.get(et)), year) or x.ticker,
             "url": market_url(st, et, series_titles.get(st)),
             "note": note(x) or "",
+            "basis": _str(getattr(x, "basis", None)),
             "side": str(x.fav_side).upper(),
             "price": price,
             "model": model,
@@ -161,20 +224,21 @@ def html(header: str, sections: list[tuple[str, list[dict]]], notes: list[tuple[
             parts.append('<p style="color:#777">None today.</p>')
             continue
         parts.append('<table style="border-collapse:collapse;font-size:13px">')
-        parts.append("<tr>" + "".join(f'<th style="{_TH}{";text-align:right" if i else ""}">{c}</th>'
-                                      for i, c in enumerate(COLS)) + "</tr>")
+        parts.append("<tr>" + "".join(f'<th style="{_TH}{";text-align:right" if 0 < i < len(COLS) else ""}">{c}</th>'
+                                      for i, c in enumerate(HTML_COLS)
+                                      ) + "</tr>")
         for r in rs:
             side, price, model, edge, size, profit, close = _fmt(r)
             color = "" if r["edge"] is None else ("color:#1a7f37;" if r["edge"] > 0 else "color:#cf222e;")
-            note = f'<br><span style="color:#777;font-size:12px">{e(r["note"])}</span>' if r["note"] else ""
             parts.append(
-                f'<tr><td style="{_TD};max-width:420px"><a href="{e(r["url"])}" style="color:#0969da">'
-                f'{e(r["label"])}</a>{note}</td>'
+                f'<tr><td style="{_TD};white-space:nowrap"><a href="{e(r["url"])}" style="color:#0969da;'
+                f'text-decoration:none">{e(r["label"])}</a></td>'
                 f'<td style="{_TD};text-align:right">{side}</td><td style="{_TD};text-align:right">{price}</td>'
                 f'<td style="{_TD};text-align:right">{model}</td>'
                 f'<td style="{_TD};text-align:right;{color}font-weight:600">{edge}</td>'
                 f'<td style="{_TD};text-align:right">{size}</td><td style="{_TD};text-align:right">{profit}</td>'
-                f'<td style="{_TD};text-align:right;white-space:nowrap">{close}</td></tr>')
+                f'<td style="{_TD};text-align:right;white-space:nowrap">{close}</td>'
+                f'<td style="{_TD};color:#777;font-size:12px;white-space:nowrap">{e(r["basis"])}</td></tr>')
         parts.append("</table>")
     if notes:
         parts.append('<h3 style="margin:24px 0 6px">How to read this</h3>')
