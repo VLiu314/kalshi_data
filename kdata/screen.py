@@ -9,7 +9,9 @@ min_contracts at that ask, closing within max_hours_to_close. For each one it sh
 favorite side from the orderbook: contracts offered between ask_min and 0.99, their cost, and the profit if
 the market settles your way after taker fees. For DOGE and WTI series it adds the underlying price, the
 high/low so far, how many standard deviations the strike is away and a rough model chance that the favorite
-side wins (kdata/underlying.py; run `update.py underlying` first). On Mondays it adds the discovery scan's markets (outside the
+side wins (kdata/underlying.py; run `update.py underlying` first). For YouTube view markets it adds the
+artist's average daily views and SD from Kalshi's own settled values, recent weekly highs and the official
+channel's daily views from the YouTube API as a proxy (kdata/youtube.py; `update.py youtube`). On Mondays it adds the discovery scan's markets (outside the
 watchlist) that meet the same rules.
 
 The email goes out every morning, also when nothing qualifies, so a missing email means the run broke.
@@ -28,7 +30,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import requests
 
-from . import alert, remote, store, underlying, watchlist
+from . import alert, remote, store, underlying, watchlist, youtube
 from .fees import taker_fee
 from .markets import MAX_TRADABLE
 from .snapshot import NY, today_ny, upload
@@ -115,7 +117,7 @@ def table(h: pd.DataFrame) -> list[str]:
                      f"{x.depth_contracts:,.0f} up to 0.99 (cost ${x.depth_cost:,.0f}, "
                      f"pays ${x.depth_profit:,.0f} after fees if right)")
         lines.append(f"  closes {close_et}, in {when}")
-        u = underlying.describe(x)
+        u = underlying.describe(x) or _s(getattr(x, "yt_line", None))
         if u:
             lines.append(f"  {u}")
         lines.append("")
@@ -131,6 +133,8 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
     books = load(store.partition("snapshots/orderbooks", dt), use_r2)
     bars = load(store.partition("underlying/bars", dt), use_r2)
     h = underlying.annotate(depth(hits(markets, r, now), books, r["ask_min"]), bars, now)
+    h = youtube.annotate(h, load(store.partition("underlying/youtube", dt, name="history.parquet"), use_r2),
+                         load(youtube.VIEWS_STATE, use_r2), now)
     disc = load(store.partition("discovery", dt), use_r2)
     dh = depth(hits(disc, r, now), None, r["ask_min"]) if disc is not None else pd.DataFrame()
 

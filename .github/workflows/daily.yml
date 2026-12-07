@@ -95,6 +95,15 @@ jobs:
           python update.py underlying --push | tee underlying.md
           cat underlying.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: YouTube views
+        if: steps.plan.outputs.screen == 'true'
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          set -o pipefail
+          python update.py youtube --push | tee youtube.md
+          cat youtube.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Morning screen
         if: steps.plan.outputs.screen == 'true'
         env:
