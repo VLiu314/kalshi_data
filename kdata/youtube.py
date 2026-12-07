@@ -230,6 +230,15 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
                     py = 1.0   # a day this week already beat the strike
                 elif n > 0 and sd > 0:
                     py = 1 - _phi(z) ** n if kind != "day" else 1 - _phi(z)
+            wk = h[h["kind"] == "week"].sort_values("date").tail(12)["views"]
+            if len(d) < 5 and kind == "week" and len(wk) >= 4:
+                # no daily settles for this artist: model the week's high from past weekly highs
+                mu, sd = float(wk.mean()), float(wk.std())
+                z = (k - mu) / sd if sd > 0 else float("inf")
+                parts.append(f"{name}: weekly highs avg {_m(mu)} (SD {_m(sd)}, {len(wk)} weeks of Kalshi settles); "
+                             f"strike {_m(k)} is {abs(z):.1f} SD {'above' if z > 0 else 'below'}")
+                if sd > 0:
+                    py = 1 - _phi(z)
             if len(w):
                 parts.append("recent weekly highs " + ", ".join(_m(x) for x in w))
         if cviews is not None and len(cviews):

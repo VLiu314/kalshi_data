@@ -78,6 +78,18 @@ def test_annotate_daily_and_period_markets():
     assert other["yt_line"] is None
 
 
+def test_weekly_highs_model_when_no_daily_settles():
+    wk = pd.DataFrame([{"code": "OLI", "artist": "Olivia Rodrigo", "kind": "week",
+                        "date": pd.Timestamp("2026-11-01") + pd.Timedelta(weeks=i), "views": v}
+                       for i, v in enumerate([7.9e6, 8.7e6, 9.3e6, 9.1e6])])
+    m = pd.DataFrame([mk("KXYTVIEWSW-OLI26DEC13", "Will Olivia Rodrigo have above 10.5M daily views at any point during x",
+                         10.5e6)])
+    a = yt.annotate(m, wk, None, NOW).iloc[0]
+    assert a["yt_line"].startswith("Olivia Rodrigo: weekly highs avg 8.8M (SD 0.6M, 4 weeks of Kalshi settles); "
+                                   "strike 10.5M is 2.8 SD above")
+    assert 0.99 < a["p_fav"] < 1
+
+
 def test_update_channels_searches_once_and_honors_overrides(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DATA", tmp_path)
     wl = tmp_path / "wl.toml"
