@@ -42,3 +42,4 @@ max_hours_to_close = 48
 # official channel by search the first time it sees them; if it picks the wrong one, pin it here:
 #   "Artist name as in the Kalshi title" = "UC... channel id"
 [youtube.channels]
+"Justin Bieber" = "UCIwFjwMjI0y7PDBVEO9-bkQ"   # search picked a fan channel
