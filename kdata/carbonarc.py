@@ -257,12 +257,13 @@ def match_report(c, markets: pd.DataFrame, prisms: pd.DataFrame, arrays: pd.Data
     lines = ["## Match report", ""]
     m = markets[markets["rules_primary"].fillna("").str.contains("Carbon Arc")]
     series = sorted(m["series_ticker"].dropna().unique())
-    ok, bad, other = 0, [], []
+    ok, bad, other, by_series = 0, [], [], {}
     for t, g in m.groupby("series_ticker"):
         r = parse_rules(str(g["rules_primary"].iloc[0]))
         if not r:
             other.append(f"{t}: {str(g['rules_primary'].iloc[0])[:110]}")
             continue
+        by_series[t] = r
         what, _ = match(r, prisms, arrays)
         if what:
             ok += 1
@@ -274,9 +275,14 @@ def match_report(c, markets: pd.DataFrame, prisms: pd.DataFrame, arrays: pd.Data
     lines += ["Other rule types (not modeled):"] + [f"- {o}" for o in other] + [""] if other else []
     # past settles vs Carbon Arc's monthly value
     rows = []
-    for t in series:
+    for t in by_series:
         for mk in c.markets(series_ticker=t, status="settled"):
-            r = parse_rules(mk.get("rules_primary") or "")
+            # older settled markets word the rules differently ("Carbon Arc Delta Air Lines Credit Card Spend
+            # (November 2026)"): reuse the series' company/prism and take only the month from them
+            mo = _MONTH_RE.search(mk.get("rules_primary") or "")
+            r = parse_rules(mk.get("rules_primary") or "") or (
+                {**by_series[t], "month": f"{mo.group(2)}-{list(calendar.month_name).index(mo.group(1)):02d}"}
+                if mo else None)
             ev = mk.get("expiration_value")
             try:
                 ev = float(str(ev).replace(",", ""))
