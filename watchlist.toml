@@ -37,3 +37,8 @@ ask_min = 0.97
 ask_max = 0.99
 min_contracts = 10
 max_hours_to_close = 48
+
+# YouTube channel overrides for the views proxy (python update.py youtube). The job finds each artist's
+# official channel by search the first time it sees them; if it picks the wrong one, pin it here:
+#   "Artist name as in the Kalshi title" = "UC... channel id"
+[youtube.channels]

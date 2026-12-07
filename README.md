@@ -15,7 +15,8 @@ R2 sync with boto3, retry helpers, offline tests with recorded responses and a m
 | 2 | Daily watchlist snapshot + orderbooks at 95c+, weekly discovery scan | merged |
 | 3 | Settled markets and results, DuckDB views, checks, failure alerts | merged |
 | 4 | Morning screen email: watchlist markets at 97c+ with liquidity, closing within 48h | merged |
-| 5 | Underlying prices (DOGE, WTI) with strike distance and model odds in the screen | this PR |
+| 5 | Underlying prices (DOGE, WTI) with strike distance and model odds in the screen | merged |
+| 6 | YouTube views: exact daily views from Kalshi settles + official-channel proxy (YouTube Data API) | this PR |
 
 ## Layout
 
@@ -35,11 +36,12 @@ kdata/
   validate.py snapshot checks (empty, duplicates, prices outside 0-1, missing books, big drops)
   alert.py    SMTP email alerts (same settings as investr_data's 13f_tracker)
   underlying.py DOGE (Coinbase) and WTI (Kalshi's own settled KXWTI values) prices; strike distance model
+  youtube.py  artist daily views: Kalshi's settled YouTube markets (exact) + YouTube Data API channel views (proxy)
   screen.py   morning screen: email / phone push of the markets to watch today, with orderbook depth
   find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown
 watchlist.toml  the series pulled every day
-update.py     entry point: snapshot | discover | settled | underlying | screen | query | find | smoke
+update.py     entry point: snapshot | discover | settled | underlying | youtube | screen | query | find | smoke
 cloudflare/dispatch_worker.js  starts the daily workflow on time
 tests/        pytest; fixtures are shaped after Kalshi's documented responses
 ```
@@ -118,6 +120,28 @@ The model is deliberately simple: lognormal with no drift and 60-day daily volat
 markets (monthly/annual highs and lows) it uses the high/low since the market opened and the reflection
 principle (chance of touching = 2 x chance of ending past the strike). WTI max/min count trading-day settles
 only. Treat it as a sanity check on the 97c+ price, not as a price.
+
+## YouTube views
+
+Kalshi settles the KXYTVIEWS* markets on each artist's global daily views on YouTube Charts, which no official
+API exposes. `update.py youtube` (daily, before the screen) combines:
+
+- **Exact history from Kalshi:** settled KXYTVIEWSD markets carry the artist's daily views for that day, and
+  settled KXYTVIEWSW markets carry the week's highest daily views (`expiration_value`). Saved to
+  `underlying/youtube/dt=YYYY-MM-DD/history.parquet`.
+- **A proxy for the current trend:** the artist's official channel's total views from the YouTube Data API v3,
+  once a day (`channels.list`, 1 quota unit per 50 channels; the free quota is 10,000 a day). The day-to-day
+  change is the channel's daily views. It is not the settled number (Charts also counts other uploads of the
+  artist's music), and the screen says so. Needs the `YOUTUBE_API_KEY` secret: in Google Cloud Console enable
+  "YouTube Data API v3", create an API key restricted to it, and add it to the repo secrets. Channels are found
+  by search the first time an artist appears (100 units each), cached in `state/youtube/channels.json`; pin a
+  wrong match under `[youtube.channels]` in `watchlist.toml`. Totals accumulate in
+  `state/youtube/channel_views.parquet`.
+
+The screen line reads like `Bad Bunny: avg 27.1M daily views (SD 2.1M, 23 days of Kalshi settles); strike 33.0M
+is 2.8 SD above; recent weekly highs ...; model: NO wins 99.4%`. The model treats daily views as normal (last
+60 settled days); "at any point during" markets use the chance that any of the days left beats the strike.
+Artists with only weekly markets are modeled from their past weekly highs.
 
 ## Querying
 
