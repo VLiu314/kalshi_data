@@ -71,7 +71,7 @@ def summary(df: pd.DataFrame, calls: int) -> list[str]:
         return lines
     by = df.groupby("group").agg(markets=("ticker", "size"), first=("settled_at", "min"), last=("settled_at", "max"))
     lines += ["| group | settled markets | earliest | latest |", "| --- | --- | --- | --- |"]
-    lines += [f"| {g} | {r.markets:,} | {r.first:%Y-%m-%d} | {r.last:%Y-%m-%d} |" for g, r in by.iterrows()]
+    lines += [f"| {g} | {r["markets"]:,} | {r["first"]:%Y-%m-%d} | {r["last"]:%Y-%m-%d} |" for g, r in by.iterrows()]
     res = df["result"].fillna("").replace("", "none").value_counts()
     lines += ["", "Results: " + ", ".join(f"{k} {v:,}" for k, v in res.items())]
     return lines

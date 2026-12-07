@@ -107,3 +107,117 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+# ---- matching Kalshi markets and projecting the month ----
+
+import calendar  # noqa: E402
+import math  # noqa: E402
+import re  # noqa: E402
+
+_PRISM_RE = re.compile(r"credit card spend of (.+?) in the [“\"](.+?)[”\"] Prism", re.I)
+_ARRAY_RE = re.compile(r"value of the Carbon Arc (.+?) Array is", re.I)
+_MONTH_RE = re.compile(r"(January|February|March|April|May|June|July|August|September|October|November|December) "
+                       r"(\d{4})")
+
+
+def parse_rules(rules: str) -> dict | None:
+    """{'kind': 'prism'|'array', 'entity', 'prism' | 'array', 'month': 'YYYY-MM'} from rules_primary."""
+    rules = rules or ""
+    mo = _MONTH_RE.search(rules)
+    if not mo:
+        return None
+    month = f"{mo.group(2)}-{list(calendar.month_name).index(mo.group(1)):02d}"
+    m = _PRISM_RE.search(rules)
+    if m:
+        return {"kind": "prism", "entity": m.group(1).strip(), "prism": m.group(2).strip(), "month": month}
+    m = _ARRAY_RE.search(rules)
+    if m:
+        return {"kind": "array", "array": m.group(1).strip(), "month": month}
+    return None
+
+
+def _phi(x: float) -> float:
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def project(ent: pd.DataFrame, month: str) -> dict | None:
+    """Projected final month value for one entity's rows (series mtd_yoy / hist_yoy) of one prism.
+
+    hist_yoy for an unfinished month is cumulative: this month's spend so far over all of last year's month
+    (x100), so it only grows. Each mtd_yoy point is one day's YoY. With known share W of last year's month
+    (estimated as partial / mean daily YoY so far), the final value is partial + (1 - W) x Y, where Y is the
+    average daily YoY over the days left: centred on this month's daily average, with the SD of the last 12
+    monthly values (deliberately wide: it covers level shifts, not just daily noise)."""
+    hist = ent[ent["series"] == "hist_yoy"].set_index("period")["value"].dropna()
+    mtd = ent[(ent["series"] == "mtd_yoy") & ent["period"].astype(str).str.startswith(month)]["value"].dropna()
+    if month not in hist.index:
+        return None
+    partial = float(hist[month])
+    through = str(ent["data_through"].dropna().max() or "")
+    days = calendar.monthrange(int(month[:4]), int(month[5:]))[1]
+    full = hist.drop(month, errors="ignore").tail(12)
+    sd_m = float(full.std()) if len(full) >= 3 else None
+    complete = through >= f"{month}-{days:02d}"
+    if complete or not len(mtd):
+        return {"partial": partial, "final": partial, "sd": 0.0 if complete else None, "known_share": 1.0 if complete
+                else None, "days_known": len(mtd), "days": days, "through": through}
+    y = float(mtd.mean())
+    w = min(max(partial / y, 0.0), 1.0) if y > 0 else len(mtd) / days
+    rest = 1 - w
+    mu_y = y if len(mtd) >= 7 else (float(full.iloc[-1]) if len(full) else y)
+    return {"partial": partial, "final": partial + rest * mu_y, "sd": rest * sd_m if sd_m is not None else None,
+            "known_share": w, "days_known": len(mtd), "days": days, "through": through, "mtd_avg": y}
+
+
+def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.DataFrame | None) -> pd.DataFrame:
+    df = markets.copy()
+    for c in ("cc_line", "p_fav"):
+        if c not in df:
+            df[c] = None
+    if prisms is None or prisms.empty or df.empty or "rules_primary" not in df:
+        return df
+    for i, m in df.iterrows():
+        r = parse_rules(str(m.get("rules_primary") or ""))
+        k = m.get("floor_strike")
+        if not r or k is None or pd.isna(k) or m.get("strike_type") not in ("greater", "greater_or_equal"):
+            continue
+        if r["kind"] == "prism":
+            rows = prisms[(prisms["prism"].str.lower() == r["prism"].lower())
+                          & (prisms["entity_name"].str.lower() == r["entity"].lower())]
+            projs = [project(rows, r["month"])] if len(rows) else []
+            label = f"{r['entity']} ({r['prism']})"
+        else:
+            src = arrays[arrays["array"].str.lower() == r["array"].lower()]["source_prism_id"] \
+                if arrays is not None and len(arrays) else pd.Series(dtype=str)
+            if src.empty:
+                continue
+            rows = prisms[prisms["prism_id"] == src.iloc[0]]
+            projs = [project(g, r["month"]) for _, g in rows.groupby("entity_name")]
+            label = f"{r['array']} Array ({len(projs)} companies, equal weight)"
+        projs = [p for p in projs if p]
+        if not projs:
+            continue
+        final = sum(p["final"] for p in projs) / len(projs)
+        partial = sum(p["partial"] for p in projs) / len(projs)
+        sds = [p["sd"] for p in projs if p["sd"] is not None]
+        sd = sum(sds) / len(sds) if len(sds) == len(projs) else None   # assume they move together: wide
+        p0 = projs[0]
+        line = (f"Carbon Arc {label}: {p0['days_known']}/{p0['days']} days in (data through {p0['through']}), "
+                f"month so far {partial:.1f} index pts, projected final {final:.1f}")
+        if sd:
+            z = (final - float(k)) / sd
+            line += f" (SD {sd:.1f}); strike {float(k):g} is {abs(z):.1f} SD {'below' if z > 0 else 'above'}"
+            py = _phi(z)
+        elif sd == 0:
+            line += f"; month complete, strike {float(k):g}"
+            py = 1.0 if final > float(k) else 0.0
+        else:
+            py = None
+        if py is not None:
+            pf = py if m.get("fav_side") == "yes" else 1 - py
+            df.at[i, "p_fav"] = pf
+            pct = ">99.9" if pf > 0.999 else ("<0.1" if pf < 0.001 else f"{100 * pf:.1f}")
+            line += f"; model: {str(m.get('fav_side')).upper()} wins {pct}% before revisions"
+        df.at[i, "cc_line"] = line
+    return df

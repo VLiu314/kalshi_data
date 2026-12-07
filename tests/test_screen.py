@@ -19,7 +19,7 @@ def row(ticker, side, ask, size, hours, group="WTI"):
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DATA", tmp_path)
     wl = tmp_path / "wl.toml"
-    wl.write_text('[[group]]\nname = "WTI"\nseries = ["KXWTIMAX"]\n[rules]\nmin_contracts = 20\n')
+    wl.write_text('[[group]]\nname = "WTI"\nseries = ["KXWTIMAX"]\n[rules]\nmin_contracts = 20\nmin_profit = 0\n')
     monkeypatch.setattr(watchlist, "PATH", wl)
     markets = pd.DataFrame([
         row("KXWTIMAX-26DEC31-T70", "yes", 0.97, 25, 13),     # hit
