@@ -16,7 +16,9 @@ R2 sync with boto3, retry helpers, offline tests with recorded responses and a m
 | 3 | Settled markets and results, DuckDB views, checks, failure alerts | merged |
 | 4 | Morning screen email: watchlist markets at 97c+ with liquidity, closing within 48h | merged |
 | 5 | Underlying prices (DOGE, WTI) with strike distance and model odds in the screen | merged |
-| 6 | YouTube views: exact daily views from Kalshi settles + official-channel proxy (YouTube Data API) | this PR |
+| 6 | YouTube views: exact daily views from Kalshi settles + official-channel proxy (YouTube Data API) | merged |
+| 7 | YouTube: artists' own channels, not '- Topic' | merged |
+| 8 | Credit card spend: Carbon Arc month-to-date projection per market, ranked by edge; $10 minimum profit | this PR |
 
 ## Layout
 
@@ -37,11 +39,12 @@ kdata/
   alert.py    SMTP email alerts (same settings as investr_data's 13f_tracker)
   underlying.py DOGE (Coinbase) and WTI (Kalshi's own settled KXWTI values) prices; strike distance model
   youtube.py  artist daily views: Kalshi's settled YouTube markets (exact) + YouTube Data API channel views (proxy)
+  carbonarc.py Carbon Arc Prisms (what the card spend markets settle on): daily pull + month-end projection
   screen.py   morning screen: email / phone push of the markets to watch today, with orderbook depth
   find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown
 watchlist.toml  the series pulled every day
-update.py     entry point: snapshot | discover | settled | underlying | youtube | screen | query | find | smoke
+update.py     entry point: snapshot | discover | settled | underlying | youtube | carbonarc | screen | query | find | smoke
 cloudflare/dispatch_worker.js  starts the daily workflow on time
 tests/        pytest; fixtures are shaped after Kalshi's documented responses
 ```
@@ -142,6 +145,26 @@ The screen line reads like `Bad Bunny: avg 27.1M daily views (SD 2.1M, 23 days o
 is 2.8 SD above; recent weekly highs ...; model: NO wins 99.4%`. The model treats daily views as normal (last
 60 settled days); "at any point during" markets use the chance that any of the days left beats the strike.
 Artists with only weekly markets are modeled from their past weekly highs.
+
+## Credit card spend (Carbon Arc)
+
+Kalshi's card spend markets settle on Carbon Arc Prisms: a company's year-over-year spend index for the month
+(100 = same as last year). `update.py carbonarc` (daily, before the screen) reads the whole live catalog in one
+call to `https://api.carbonarc.co/v2/public-prisms`, which needs no key (a `CARBONARC_API_TOKEN` secret is used
+if present), and saves it under `underlying/carbonarc/dt=YYYY-MM-DD/`. Keeping a copy every day also records
+Carbon Arc's revisions, so their size can be measured later.
+
+For an unfinished month, a prism's `hist_yoy` value is cumulative (this month's spend so far over all of last
+year's month), and each `mtd_yoy` point is one day's YoY. The projection is: final = month-so-far + (share of the
+month still to come) x (average daily YoY so far), with an SD of (share to come) x (SD of the last 12 monthly
+values). Late in the month the share to come is small, so the final value is nearly fixed: the edge described
+in the strategy notes. Arrays are the equal-weight average of their prism's companies. Revisions are not in the
+model.
+
+The screen's **CREDIT CARD SPEND** section lists card spend markets, any close date, whose favorite asks 0.80-0.99,
+where the model gives the favorite at least 95% (`cc_min_model`) and the contracts up to 0.99 pay at least $10
+after fees (`min_profit`), biggest edge (model minus ask) first. `min_profit` also applies to the main watchlist
+section, which drops the thin markets that only paid a few dollars.
 
 ## Querying
 
