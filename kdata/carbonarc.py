@@ -71,6 +71,8 @@ def main(argv=None) -> int:
     ap.add_argument("--push", action="store_true")
     ap.add_argument("--date")
     ap.add_argument("--explore", action="store_true", help="print the catalog's structure for a few prisms")
+    ap.add_argument("--match-report", action="store_true",
+                    help="check every open card spend market against Carbon Arc, and past settles against its values")
     a = ap.parse_args(argv)
     dt = a.date or today_ny(datetime.now(timezone.utc))
     cat = catalog()
@@ -101,6 +103,11 @@ def main(argv=None) -> int:
         lines.append("Best Buy rows:\n" + bb.tail(40).to_string(index=False)[:4000])
         if len(ar):
             lines.append("Array sample:\n" + ar.tail(15).to_string(index=False))
+    if a.match_report:
+        from .client import Client
+        from .screen import load
+        mk = load(store.partition("snapshots/markets", dt), True)
+        lines += [""] + match_report(Client(), mk, p, ar)
     print("\n".join(lines))
     return 0
 
@@ -225,3 +232,64 @@ def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.Data
             line += f"; model: {str(m.get('fav_side')).upper()} wins {pct}% before revisions"
         df.at[i, "cc_line"] = line
     return df
+
+
+# ---- match report: does every card spend market find its Carbon Arc series, and do past settles agree? ----
+
+def match(r: dict, prisms: pd.DataFrame, arrays: pd.DataFrame) -> tuple[str | None, float | None]:
+    """(what it matched, Carbon Arc's value for r['month']) or (None, None)."""
+    if r["kind"] == "prism":
+        rows = prisms[(prisms["prism"].str.lower() == r["prism"].lower())
+                      & (prisms["entity_name"].str.lower() == r["entity"].lower()) & (prisms["series"] == "hist_yoy")]
+        if rows.empty:
+            return None, None
+        pid = rows.sort_values("data_through").iloc[-1]["prism_id"]
+        v = rows[(rows["prism_id"] == pid) & (rows["period"] == r["month"])]["value"]
+        return f"{r['entity']} / {r['prism']}", (float(v.iloc[-1]) if len(v) else None)
+    a = arrays[arrays["array"].str.lower() == r["array"].lower()]
+    if a.empty:
+        return None, None
+    v = a[a["month"] == r["month"]]["value"].dropna()
+    return f"{r['array']} Array", (float(v.iloc[-1]) if len(v) else None)
+
+
+def match_report(c, markets: pd.DataFrame, prisms: pd.DataFrame, arrays: pd.DataFrame) -> list[str]:
+    lines = ["## Match report", ""]
+    m = markets[markets["rules_primary"].fillna("").str.contains("Carbon Arc")]
+    series = sorted(m["series_ticker"].dropna().unique())
+    ok, bad, other = 0, [], []
+    for t, g in m.groupby("series_ticker"):
+        r = parse_rules(str(g["rules_primary"].iloc[0]))
+        if not r:
+            other.append(f"{t}: {str(g['rules_primary'].iloc[0])[:110]}")
+            continue
+        what, _ = match(r, prisms, arrays)
+        if what:
+            ok += 1
+        else:
+            bad.append(f"{t}: wants {r}")
+    lines += [f"Open Carbon Arc markets: {len(m)} in {len(series)} series. Matched {ok} series; "
+              f"no match {len(bad)}; rules not a monthly prism/array {len(other)}.", ""]
+    lines += ["No match:"] + [f"- {b}" for b in bad] + [""] if bad else []
+    lines += ["Other rule types (not modeled):"] + [f"- {o}" for o in other] + [""] if other else []
+    # past settles vs Carbon Arc's monthly value
+    rows = []
+    for t in series:
+        for mk in c.markets(series_ticker=t, status="settled"):
+            r = parse_rules(mk.get("rules_primary") or "")
+            ev = mk.get("expiration_value")
+            try:
+                ev = float(str(ev).replace(",", ""))
+            except (TypeError, ValueError):
+                continue
+            if not r:
+                continue
+            what, v = match(r, prisms, arrays)
+            rows.append((t, r["month"], what, ev, v))
+    df = pd.DataFrame(rows, columns=["series", "month", "match", "kalshi", "carbon_arc"]).drop_duplicates()
+    if len(df):
+        df["diff"] = df["carbon_arc"] - df["kalshi"]
+        lines += [f"Settled markets with a value: {len(df)} (series x month). Carbon Arc's current number vs the "
+                  f"value Kalshi settled on (a difference = revised since settlement, or wrong match):", "",
+                  "```", df.sort_values(["month", "series"]).to_string(index=False), "```"]
+    return lines
