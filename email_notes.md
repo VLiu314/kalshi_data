@@ -6,7 +6,7 @@ next email picks them up. `code` and **bold** render in the HTML email.
 ## Columns
 **Side** and **Price**: the side to buy (the favorite) and its best ask. **Size**: contracts offered from that
 ask up to 0.99. **Profit**: what those contracts pay, after Kalshi's taker fee, if the side wins. **Closes**:
-time until trading stops (h = hours, d = days). Basis: what the model rests on (spot and how many SD away
+time until trading stops (h = hours, d = days). **Basis**: what the model rests on (spot and how many SD away
 the strike is, or the projected final value). Prices are from the morning snapshot (time in the header), so
 they may have moved by the time you look. Click a market to open it on Kalshi.
 
