@@ -104,6 +104,15 @@ jobs:
           python update.py youtube --push | tee youtube.md
           cat youtube.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Carbon Arc prisms
+        if: steps.plan.outputs.screen == 'true'
+        env:
+          CARBONARC_API_TOKEN: ${{ secrets.CARBONARC_API_TOKEN }}
+        run: |
+          set -o pipefail
+          python update.py carbonarc --push | tee carbonarc.md
+          cat carbonarc.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Morning screen
         if: steps.plan.outputs.screen == 'true'
         env:

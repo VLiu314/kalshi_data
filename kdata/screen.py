@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import requests
 
-from . import alert, remote, store, underlying, watchlist, youtube
+from . import alert, carbonarc, remote, store, underlying, watchlist, youtube
 from .fees import taker_fee
 from .markets import MAX_TRADABLE
 from .snapshot import NY, today_ny, upload
@@ -38,7 +38,10 @@ from .snapshot import NY, today_ny, upload
 log = logging.getLogger("screen")
 
 DISCOVERY_TOP = 15   # discovery markets shown in the email, by payoff at the ask
-DEFAULT_RULES = {"ask_min": 0.97, "ask_max": 0.99, "min_contracts": 10, "max_hours_to_close": 48}
+DEFAULT_RULES = {"ask_min": 0.97, "ask_max": 0.99, "min_contracts": 10, "max_hours_to_close": 48, "min_profit": 10,
+                 # credit card spend section (Carbon Arc model): any close date, cheaper favorites allowed
+                 "cc_ask_min": 0.80, "cc_min_model": 0.95}
+CC_TOP = 15
 
 
 def rules() -> dict:
@@ -107,7 +110,7 @@ def table(h: pd.DataFrame) -> list[str]:
     lines = []
     for x in h.itertuples():
         hrs = x.hours_to_close
-        when = f"{hrs * 60:.0f} min" if hrs < 2 else f"{hrs:.1f} h"
+        when = f"{hrs * 60:.0f} min" if hrs < 2 else (f"{hrs:.1f} h" if hrs < 48 else f"{hrs / 24:.1f} days")
         close_et = pd.Timestamp(x.close_time).tz_convert(NY).strftime("%a %H:%M ET")
         title, sub = _s(getattr(x, "title", "")), _s(getattr(x, "yes_sub_title", ""))
         lines.append(f"{x.ticker}  ({_s(getattr(x, 'group', '')) or _s(getattr(x, 'series_ticker', ''))})")
@@ -117,7 +120,7 @@ def table(h: pd.DataFrame) -> list[str]:
                      f"{x.depth_contracts:,.0f} up to 0.99 (cost ${x.depth_cost:,.0f}, "
                      f"pays ${x.depth_profit:,.0f} after fees if right)")
         lines.append(f"  closes {close_et}, in {when}")
-        u = underlying.describe(x) or _s(getattr(x, "yt_line", None))
+        u = underlying.describe(x) or _s(getattr(x, "yt_line", None)) or _s(getattr(x, "cc_line", None))
         if u:
             lines.append(f"  {u}")
         lines.append("")
@@ -132,20 +135,31 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
         raise SystemExit(f"No snapshot for {dt}; run `update.py snapshot` first.")
     books = load(store.partition("snapshots/orderbooks", dt), use_r2)
     bars = load(store.partition("underlying/bars", dt), use_r2)
-    h = underlying.annotate(depth(hits(markets, r, now), books, r["ask_min"]), bars, now)
+    h = depth(hits(markets, r, now), books, r["ask_min"])
+    h = h[h["depth_profit"] >= r["min_profit"]] if len(h) else h
+    h = underlying.annotate(h, bars, now)
     h = youtube.annotate(h, load(store.partition("underlying/youtube", dt, name="history.parquet"), use_r2),
                          load(youtube.VIEWS_STATE, use_r2), now)
+    ca_p = load(store.partition("underlying/carbonarc", dt, name="prisms.parquet"), use_r2)
+    ca_a = load(store.partition("underlying/carbonarc", dt, name="arrays.parquet"), use_r2)
+    h = carbonarc.annotate(h, ca_p, ca_a)
+    cc = card_spend(markets, books, ca_p, ca_a, r, now)
     disc = load(store.partition("discovery", dt), use_r2)
     dh = depth(hits(disc, r, now), None, r["ask_min"]) if disc is not None else pd.DataFrame()
 
     head = (f"Rules: favorite side asking {r['ask_min']:.2f}-{r['ask_max']:.2f}, at least {r['min_contracts']} "
-            f"contracts at that ask, closing within {r['max_hours_to_close']} h. "
+            f"contracts at that ask and ${r['min_profit']:g}+ profit up to 0.99, closing within "
+            f"{r['max_hours_to_close']} h. "
             f"Snapshot of {len(markets):,} open watchlist markets, {now.astimezone(NY):%a %b %-d %H:%M} ET.")
     lines = [head, ""]
     if len(h):
         lines += [f"WATCHLIST: {len(h)} market(s) to watch today", ""] + table(h)
     else:
         lines += ["WATCHLIST: nothing meets the rules today.", ""]
+    if len(cc):
+        lines += [f"CREDIT CARD SPEND (Carbon Arc month-to-date model): {len(cc)} market(s) where the model gives the "
+                  f"favorite {r['cc_min_model']:.0%}+, ask {r['cc_ask_min']:.2f}-0.99, ${r['min_profit']:g}+ profit; "
+                  f"biggest edge (model minus ask) first. Revision risk is not in the model.", ""] + table(cc)
     if len(dh):
         top = dh.sort_values("depth_profit", ascending=False).head(DISCOVERY_TOP).sort_values("hours_to_close")
         lines += [f"OUTSIDE THE WATCHLIST (Monday discovery scan): {len(dh)} market(s); the {len(top)} with the "
@@ -155,9 +169,33 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
         subject = f"Kalshi screen {dt}: {len(h)} watchlist market(s) at {r['ask_min']:.2f}+ with liquidity"
     else:
         subject = f"Kalshi screen {dt}: nothing on the watchlist today"
+    if len(cc):
+        subject += f", {len(cc)} card spend"
     if len(dh):
         subject += f" (+{len(dh)} outside)"
     return subject, "\n".join(lines).rstrip() + "\n", len(h)
+
+
+def card_spend(markets, books, prisms, arrays, r: dict, now: datetime) -> pd.DataFrame:
+    """Card spend markets with a Carbon Arc projection that makes the favorite likely, any close date."""
+    if prisms is None or markets is None or markets.empty or "rules_primary" not in markets:
+        return pd.DataFrame()
+    m = markets[markets["rules_primary"].fillna("").map(lambda s: carbonarc.parse_rules(s) is not None)].copy()
+    if m.empty:
+        return m
+    close = pd.to_datetime(m["close_time"], utc=True, errors="coerce")
+    m["hours_to_close"] = (close - pd.Timestamp(now)).dt.total_seconds() / 3600
+    m = m[m["fav_ask"].fillna(0).between(r["cc_ask_min"], r["ask_max"]) & (m["fav_ask_size"].fillna(0) > 0)
+          & (m["hours_to_close"] > 0)]
+    if m.empty:
+        return m
+    m = carbonarc.annotate(depth(m, books, r["cc_ask_min"]), prisms, arrays)
+    m = m[m["p_fav"].notna()]
+    m = m[(m["p_fav"].astype(float) >= r["cc_min_model"]) & (m["depth_profit"] >= r["min_profit"])]
+    if m.empty:
+        return m
+    m["edge"] = m["p_fav"].astype(float) - m["fav_ask"]
+    return m.sort_values("edge", ascending=False).head(CC_TOP)
 
 
 def push_ntfy(title: str, body: str, post=requests.post) -> bool:

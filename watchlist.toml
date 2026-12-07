@@ -37,6 +37,9 @@ ask_min = 0.97
 ask_max = 0.99
 min_contracts = 10
 max_hours_to_close = 48
+min_profit = 10        # dollars the contracts up to 0.99 pay after fees if right; drops thin markets
+cc_ask_min = 0.80      # credit card spend section: cheapest favorite ask considered
+cc_min_model = 0.95    # ...and the least model chance (Carbon Arc projection) for it to be listed
 
 # YouTube channel overrides for the views proxy (python update.py youtube). The job finds each artist's
 # official channel by search the first time it sees them; if it picks the wrong one, pin it here:
