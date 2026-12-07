@@ -48,7 +48,8 @@ def market(ticker, rules, k, side="yes", ask=0.97, size=500):
 
 
 def test_annotate_prism_and_array():
-    p, a = ca.prism_rows(CATALOG), ca.array_rows(CATALOG)
+    stale = {**CATALOG["prisms"][0], "prism_id": "p0", "data_through": "2026-11-30"}   # same title, older cut
+    p, a = ca.prism_rows({"prisms": [stale] + CATALOG["prisms"]}), ca.array_rows(CATALOG)
     m = pd.DataFrame([market("KXBBYCC-05JAN27-T100", RULES_BBY.format(k=100), 100),
                       market("KXBBYCC-05JAN27-T104", RULES_BBY.format(k=104), 104, side="no", ask=0.6),
                       market("KXBIGBOXARRAY-10JAN27-T95", RULES_ARR.format(k=95), 95)])

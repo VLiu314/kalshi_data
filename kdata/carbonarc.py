@@ -149,8 +149,9 @@ def project(ent: pd.DataFrame, month: str) -> dict | None:
     (estimated as partial / mean daily YoY so far), the final value is partial + (1 - W) x Y, where Y is the
     average daily YoY over the days left: centred on this month's daily average, with the SD of the last 12
     monthly values (deliberately wide: it covers level shifts, not just daily noise)."""
-    hist = ent[ent["series"] == "hist_yoy"].set_index("period")["value"].dropna()
-    mtd = ent[(ent["series"] == "mtd_yoy") & ent["period"].astype(str).str.startswith(month)]["value"].dropna()
+    hist = ent[ent["series"] == "hist_yoy"].drop_duplicates("period", keep="last").set_index("period")["value"].dropna()
+    mtd = ent[(ent["series"] == "mtd_yoy") & ent["period"].astype(str).str.startswith(month)] \
+        .drop_duplicates("period", keep="last")["value"].dropna()
     if month not in hist.index:
         return None
     partial = float(hist[month])
@@ -185,6 +186,9 @@ def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.Data
         if r["kind"] == "prism":
             rows = prisms[(prisms["prism"].str.lower() == r["prism"].lower())
                           & (prisms["entity_name"].str.lower() == r["entity"].lower())]
+            if len(rows):   # a title can appear in more than one prism (cuts); take the freshest
+                pid = rows.sort_values("data_through").iloc[-1]["prism_id"]
+                rows = rows[rows["prism_id"] == pid]
             projs = [project(rows, r["month"])] if len(rows) else []
             label = f"{r['entity']} ({r['prism']})"
         else:
