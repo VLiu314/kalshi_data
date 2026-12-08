@@ -8,7 +8,7 @@ next email picks them up. `code` and **bold** render in the HTML email.
 by the time you look.
 
 **Sections**: one table per watchlist group (WTI, DOGE, YouTube, Strait of Hormuz) for markets closing within
-48 hours whose favorite side asks 0.97-0.99; then card spend (any close date, Carbon Arc model at least 95%);
+48 hours whose favorite side asks 0.97-0.99; then card spend (any close date, Carbon Arc model at least 95%, at least 10 days of the month in);
 then the best of everything else on Kalshi closing within 48 hours (outside the watchlist, no sports), split into
 markets we can model and those we can't yet.
 
@@ -23,7 +23,8 @@ the market on WTI settling above $89.99 on Dec 8. Click it to open the market on
 the history floor where history shows more losses at that distance (see Model).
 
 **Curve lose %** (grey): the normal curve alone, before the history floor. When it is much smaller than Model
-lose %, the floor is doing the work. Blank for card spend and PortWatch rows, which have no floor.
+lose %, the floor is doing the work. For card spend it is the projection before the revision haircut (see
+Model), so the gap to Model lose % shows how much the haircut matters. Blank for PortWatch rows, which have no floor.
 
 **Price lose %**: the loss chance the price implies, 1 - price. 0.97 means 3.0.
 
@@ -62,8 +63,12 @@ Benchmarks' indexes, which Coinbase feeds and tracks closely. BNB and HYPE have 
 values Kalshi settled on (or past weekly highs if there are no daily markets); "at any point" markets use the
 chance that any day left beats the strike; each day's chance is floored at how often past settles went that far
 above the average (views spike up much more often than a normal curve says). **Card spend**: the Carbon Arc month-to-date projection: final =
-month so far + (share of the month still to come) x (average daily YoY so far); its SD is that share times the
-spread of the last 12 monthly values. **Hormuz and other chokepoints** (Suez, Panama, Bab el-Mandeb): IMF
+month so far + (share of the month still to come) x (average daily YoY so far, or last month's value until 7
+days are in); its SD is that share times the spread of the last 12 monthly values. Kalshi pays on Carbon Arc's
+first print for the month, and Carbon Arc revises months upward afterwards (Nov 2026: +1.2 to +14 points, median
++3.4, within days of settling), while the projection is on the revised scale. So the model takes off the
+series' own revision for its latest settled month (Carbon Arc now minus what Kalshi paid), or the median of all
+series when it has none, and widens the SD by the spread of those revisions. **Hormuz and other chokepoints** (Suez, Panama, Bab el-Mandeb): IMF
 PortWatch daily transit calls, the source Kalshi settles on. Days of the week already reported count as known;
 each day still to come is drawn from the last 28 days. Weekly totals use a normal approximation; "top day"
 markets use the share of the last 28 days above the strike, so a count not seen in 28 days scores as impossible.
@@ -80,6 +85,7 @@ PortWatch publishes once a week (Tuesdays around 9 AM ET, after this email) and 
 on most mornings a chokepoint week is all projection, not data.
 
 These are simple models. Even with the historical floor, treat a 99% from the model as "unlikely to lose", not
-"can't lose". Card spend values are revised upward after
-Kalshi settles (Kalshi pays on an early, lower reading), and that is not in the model yet. YouTube channel views
+"can't lose". The card spend revision haircut assumes this
+month will be revised about as much as last month was; the Basis column shows the projection, the haircut and
+the result. YouTube channel views
 from the YouTube API are a trend check only; Kalshi settles on YouTube Charts' numbers.

@@ -45,6 +45,35 @@ def backtest(g: pd.DataFrame) -> pd.DataFrame:
     return out.dropna(subset=["prev_month"])
 
 
+def history(first: pd.DataFrame, prisms: pd.DataFrame, arrays: pd.DataFrame) -> dict[str, pd.Series]:
+    """series ticker -> Carbon Arc's monthly values (current, revised) for the company or array it settles on."""
+    out = {}
+    for r in first.drop_duplicates("series_ticker").itertuples():
+        if r.kind == "prism":
+            rows = carbonarc.entity_rows(prisms, r.entity, None if pd.isna(r.prism) else r.prism)
+            h = rows[rows["series"] == "hist_yoy"].drop_duplicates("period", keep="last").set_index("period")["value"]
+        else:
+            a = arrays[arrays["array"].str.lower() == str(r.array).lower()] if arrays is not None else pd.DataFrame()
+            h = a.drop_duplicates("month", keep="last").set_index("month")["value"] if len(a) else pd.Series(dtype=float)
+        out[r.series_ticker] = h.dropna().sort_index()
+    return out
+
+
+def rescore(bt: pd.DataFrame, hist: dict[str, pd.Series], gap_sd: float) -> pd.DataFrame:
+    """z of each backtest miss against the model's whole-month SD (12 monthly values before the month, widened
+    by the revision spread): how often a miss went past 2 and 2.5 SD, vs 4.6% and 1.2% for a normal curve."""
+    out = bt.copy()
+    sds = []
+    for r in bt.itertuples():
+        h = hist.get(r.series_ticker, pd.Series(dtype=float))
+        h = h[h.index < r.month].tail(12)
+        sds.append(float(h.std()) if len(h) >= 3 else float("nan"))
+    out["sd_month"] = sds
+    out["sd_model"] = (out["sd_month"] ** 2 + gap_sd ** 2) ** 0.5
+    out["z"] = out["err_adjusted"] / out["sd_model"]
+    return out
+
+
 def copies(use_r2: bool, days: list[str]) -> pd.DataFrame:
     """Each (array or company, month) value in every saved daily catalog copy, one column per copy."""
     out = []
@@ -116,6 +145,16 @@ def main(argv=None) -> int:
                       f"{mae['err_current']:.2f}, adjusted {mae['err_adjusted']:.2f}.", "",
                       "```", bt.groupby("month")[["err_current", "err_adjusted"]].agg(["mean", "std", "count"])
                       .round(2).to_string(), "```", ""]
+            rs = rescore(bt, history(first, p, ar), sd).dropna(subset=["z"])
+            if len(rs):
+                z = rs["z"].abs()
+                lines += ["## Re-scored: last month's Kalshi value as the forecast, model SD for a whole month", "",
+                          f"{len(rs)} cases. Misses past 2 SD: {(z > 2).mean():.1%} (normal 4.6%); past 2.5 SD: "
+                          f"{(z > 2.5).mean():.1%} (normal 1.2%); past 3 SD: {(z > 3).mean():.1%} (normal 0.3%). "
+                          f"Misses up: {(rs['z'] > 2).mean():.1%} past +2 SD; down: {(rs['z'] < -2).mean():.1%} "
+                          "past -2 SD.", "", "```",
+                          rs.sort_values("z")[["series_ticker", "month", "kalshi", "err_adjusted", "sd_month",
+                                               "sd_model", "z"]].round(2).to_string(index=False), "```", ""]
         lines += ["## Every settled month", "", "```",
                   g[["series_ticker", "month", "match", "kalshi", "carbon_arc", "gap"]]
                   .sort_values(["series_ticker", "month"]).to_string(index=False), "```"]

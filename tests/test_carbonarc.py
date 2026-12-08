@@ -150,3 +150,11 @@ def test_revisions_backtest():
     bt = revisions.backtest(g)
     assert len(bt) == 1 and bt.iloc[0]["err_current"] == pytest.approx(-4.0) and bt.iloc[0]["err_adjusted"] == 3.0
     assert list(revisions.summary(g)["n"]) == [1, 2]
+
+
+def test_revisions_rescore():
+    from kdata import revisions
+    bt = pd.DataFrame({"series_ticker": ["A"], "month": ["2026-11"], "err_adjusted": [6.0]})
+    hist = {"A": pd.Series([98.0, 102.0, 100.0, 104.0], index=["2026-07", "2026-08", "2026-09", "2026-12"])}
+    rs = revisions.rescore(bt, hist, 1.0)
+    assert rs.iloc[0]["sd_month"] == pytest.approx(2.0) and rs.iloc[0]["z"] == pytest.approx(6 / 5 ** 0.5)
