@@ -46,3 +46,22 @@ cc_min_model = 0.95    # ...and the least model chance (Carbon Arc projection) f
 #   "Artist name as in the Kalshi title" = "UC... channel id"
 [youtube.channels]
 "Justin Bieber" = "UCIwFjwMjI0y7PDBVEO9-bkQ"   # search picked a fan channel
+
+# Short names in the email's Market column, by series ticker. The rest of the name is built from Kalshi's own
+# fields: "<name> <condition>, <period>", e.g. "WTI > $89.99, Dec 8". Series not listed here get a name from
+# the market title (card spend: "<company> card spend"; YouTube: "<artist> daily views") or the series title.
+[labels]
+KXWTI = "WTI"
+KXWTIW = "WTI"
+KXWTIMAX = "WTI high"
+KXWTIMIN = "WTI low"
+KXDOGEMAXMON = "DOGE month high"
+KXDOGEMINMON = "DOGE month low"
+KXDOGEMAXY = "DOGE year high"
+KXDOGEMINY = "DOGE year low"
+KXHORMUZWEEKLY = "Hormuz transits"
+KXHORMUZPEAK = "Hormuz top day"
+KXMAXSHIPSHORMUZ = "Hormuz top day"
+KXHORMUZAVG = "Hormuz 7-day avg"
+KXHORMUZMAX = "Hormuz busiest day"
+KXFASTARRAY = "QSR array"

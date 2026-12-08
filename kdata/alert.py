@@ -25,10 +25,13 @@ def configured() -> bool:
     return all((os.environ.get(k) or "").strip() for k in REQUIRED)
 
 
-def compose(subject: str, body: str) -> EmailMessage:
+def compose(subject: str, body: str, html: str | None = None) -> EmailMessage:
+    """Plain-text message, with an HTML alternative when `html` is given."""
     msg = EmailMessage()
     msg["Subject"] = subject[:180]
     msg.set_content(body)
+    if html:
+        msg.add_alternative(html, subtype="html")
     return msg
 
 

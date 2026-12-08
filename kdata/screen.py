@@ -24,13 +24,14 @@ import argparse
 import io
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
 import pandas as pd
 import requests
 
-from . import alert, carbonarc, remote, store, underlying, watchlist, youtube
+from . import alert, carbonarc, portwatch, remote, report, store, underlying, watchlist, youtube
 from .fees import taker_fee
 from .markets import MAX_TRADABLE
 from .snapshot import NY, today_ny, upload
@@ -42,6 +43,14 @@ DEFAULT_RULES = {"ask_min": 0.97, "ask_max": 0.99, "min_contracts": 10, "max_hou
                  # credit card spend section (Carbon Arc model): any close date, cheaper favorites allowed
                  "cc_ask_min": 0.80, "cc_min_model": 0.95}
 CC_TOP = 15
+
+
+def labels() -> dict[str, str]:
+    """[labels] in watchlist.toml: series ticker -> short name for the email."""
+    import tomllib
+
+    with open(watchlist.PATH, "rb") as f:
+        return {str(k).upper(): str(v) for k, v in tomllib.load(f).get("labels", {}).items()}
 
 
 def rules() -> dict:
@@ -127,8 +136,8 @@ def table(h: pd.DataFrame) -> list[str]:
     return lines
 
 
-def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
-    """(subject, body, number of watchlist hits)."""
+def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
+    """(subject, plain-text body, HTML body, number of watchlist hits)."""
     r = rules()
     markets = load(store.partition("snapshots/markets", dt), use_r2)
     if markets is None:
@@ -143,28 +152,36 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
     ca_p = load(store.partition("underlying/carbonarc", dt, name="prisms.parquet"), use_r2)
     ca_a = load(store.partition("underlying/carbonarc", dt, name="arrays.parquet"), use_r2)
     h = carbonarc.annotate(h, ca_p, ca_a)
+    pw = load(store.partition("underlying/portwatch", dt, name="daily.parquet"), use_r2)
+    h = portwatch.annotate(h, pw)
     cc = card_spend(markets, books, ca_p, ca_a, r, now)
     disc = load(store.partition("discovery", dt), use_r2)
     dh = depth(hits(disc, r, now), None, r["ask_min"]) if disc is not None else pd.DataFrame()
+    dh = portwatch.annotate(dh, pw) if len(dh) else dh
 
-    head = (f"Rules: favorite side asking {r['ask_min']:.2f}-{r['ask_max']:.2f}, at least {r['min_contracts']} "
-            f"contracts at that ask and ${r['min_profit']:g}+ profit up to 0.99, closing within "
-            f"{r['max_hours_to_close']} h. "
-            f"Snapshot of {len(markets):,} open watchlist markets, {now.astimezone(NY):%a %b %-d %H:%M} ET.")
-    lines = [head, ""]
+    head = (f"Favorite side asking {r['ask_min']:.2f}-{r['ask_max']:.2f} with ${r['min_profit']:g}+ profit up to 0.99, "
+            f"closing within {r['max_hours_to_close']} h (card spend: any close date, model {r['cc_min_model']:.0%}+). "
+            f"{len(markets):,} open watchlist markets. Prices as of {as_of(markets, now)}.")
+    titles = series_titles(use_r2)
+    events = load(store.partition("ref/events", dt), use_r2)
+    subs = dict(zip(events["event_ticker"], events["sub_title"])) \
+        if events is not None and {"event_ticker", "sub_title"} <= set(events.columns) else {}
+    kw = dict(labels=labels(), event_subs=subs, year=str(now.astimezone(NY).year))
+    sections = []
     if len(h):
-        lines += [f"WATCHLIST: {len(h)} market(s) to watch today", ""] + table(h)
+        for g, gdf in h.groupby(h["group"].fillna("Other") if "group" in h else pd.Series("Watchlist", h.index)):
+            sections.append((str(g), report.rows(gdf.sort_values("depth_profit", ascending=False), titles, note,
+                                                 **kw)))
     else:
-        lines += ["WATCHLIST: nothing meets the rules today.", ""]
+        sections.append(("Watchlist", []))
     if len(cc):
-        lines += [f"CREDIT CARD SPEND (Carbon Arc month-to-date model): {len(cc)} market(s) where the model gives the "
-                  f"favorite {r['cc_min_model']:.0%}+, ask {r['cc_ask_min']:.2f}-0.99, ${r['min_profit']:g}+ profit; "
-                  f"biggest edge (model minus ask) first. Revision risk is not in the model.", ""] + table(cc)
+        sections.append(("Credit card spend (Carbon Arc model, any close date)",
+                         report.rows(cc.sort_values("depth_profit", ascending=False), titles, note, **kw)))
     if len(dh):
-        top = dh.sort_values("depth_profit", ascending=False).head(DISCOVERY_TOP).sort_values("hours_to_close")
-        lines += [f"OUTSIDE THE WATCHLIST (Monday discovery scan): {len(dh)} market(s); the {len(top)} with the "
-                  f"biggest payoff at the ask:", ""] + table(top)
-        lines += [f"All of them: discovery/dt={dt}/ (query the `discovery` view).", ""]
+        top = dh.sort_values("depth_profit", ascending=False).head(DISCOVERY_TOP)
+        sections.append((f"Outside the watchlist (Monday scan): top {len(top)} of {len(dh)} by profit",
+                         report.rows(top, titles, note, **kw)))
+    notes = report.load_notes()
     if len(h):
         subject = f"Kalshi screen {dt}: {len(h)} watchlist market(s) at {r['ask_min']:.2f}+ with liquidity"
     else:
@@ -173,7 +190,27 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, int]:
         subject += f", {len(cc)} card spend"
     if len(dh):
         subject += f" (+{len(dh)} outside)"
-    return subject, "\n".join(lines).rstrip() + "\n", len(h)
+    return subject, report.text(head, sections, notes), report.html(head, sections, notes), len(h)
+
+
+def as_of(markets: pd.DataFrame, now: datetime) -> str:
+    """When the snapshot's prices were read (its snapshot_ts), in New York time."""
+    ts = pd.to_datetime(markets["snapshot_ts"], utc=True, errors="coerce").max() \
+        if "snapshot_ts" in markets else pd.NaT
+    t = (pd.Timestamp(now) if pd.isna(ts) else ts).tz_convert(NY)
+    return f"{t:%a %b %-d, %-I:%M %p} ET"
+
+
+def note(x) -> str:
+    """The underlying context for a row, without the model %, which has its own column."""
+    u = underlying.describe(x) or _s(getattr(x, "yt_line", None)) or _s(getattr(x, "cc_line", None)) \
+        or _s(getattr(x, "pw_line", None))
+    return re.sub(r";? ?model: .*$", "", u)
+
+
+def series_titles(use_r2: bool) -> dict[str, str]:
+    s = load("ref/series.parquet", use_r2)
+    return dict(zip(s["ticker"], s["title"])) if s is not None and "title" in s else {}
 
 
 def card_spend(markets, books, prisms, arrays, r: dict, now: datetime) -> pd.DataFrame:
@@ -225,7 +262,7 @@ def main(argv=None) -> int:
     if a.push and not a.force and not a.dry_run and already_sent(dt):
         print(f"Screen for {dt} already sent; nothing to do (use --force to resend).")
         return 0
-    subject, body, _ = screen(dt, now, a.push)
+    subject, body, body_html, _ = screen(dt, now, a.push)
     print(f"# {subject}\n\n```\n{body}```")
     if a.dry_run:
         return 0
@@ -234,7 +271,7 @@ def main(argv=None) -> int:
         sent["ntfy"] = push_ntfy(subject, body)
     except requests.RequestException as e:
         log.warning("ntfy push failed: %s", e)
-    sent["email"] = alert.send(alert.compose(subject, body))
+    sent["email"] = alert.send(alert.compose(subject, body, body_html))
     if a.push and any(sent.values()):
         rel = f"state/screen/sent-{dt}.json"
         store.write_json({"dt": dt, "sent_at": datetime.now(timezone.utc), "subject": subject, **sent},
