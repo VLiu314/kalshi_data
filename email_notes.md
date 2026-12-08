@@ -19,7 +19,13 @@ the market on WTI settling above $89.99 on Dec 8. Click it to open the market on
 
 **Price**: the best ask for that side, in dollars per contract that pays $1 if it wins.
 
-**Lose %**: the chance the side loses, model first, then what the price implies (see below).
+**Model lose %**: the model's chance the side loses. This is the number Edge uses: the normal curve, raised to
+the history floor where history shows more losses at that distance (see Model).
+
+**Curve lose %** (grey): the normal curve alone, before the history floor. When it is much smaller than Model
+lose %, the floor is doing the work. Blank for card spend and PortWatch rows, which have no floor.
+
+**Price lose %**: the loss chance the price implies, 1 - price. 0.97 means 3.0.
 
 **Edge**: model's expected profit per contract, in cents, after Kalshi's taker fee (see below).
 
@@ -35,10 +41,9 @@ DOGE), the artist's average daily views (YouTube), the projected final value (ca
 date the data runs through.
 
 ## Lose %
-The chance the side loses: the model's figure first, then what the price implies (1 - price). "0.5 vs 3.0" means
-the model thinks this loses half a percent of the time while the market charges as if it loses 3%. Blank means
-there is no model for that market yet (the "no model yet" table). The model's figure is never lower than how often
-history showed a loss at the same distance (the history floor, under Model).
+Three numbers for the same thing, the chance the side loses. "Model 0.5, Curve 0.1, Price 3.0" reads: the normal
+curve says 0.1%, history at that distance says 0.5% (so the model uses 0.5%), and the market charges as if it
+loses 3%. A blank Model means there is no model for that market yet (the "no model yet" table).
 
 ## Model
 How the model's chance is worked out. **WTI and DOGE**: lognormal with no drift, using the daily volatility of

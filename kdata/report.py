@@ -1,7 +1,8 @@
 """Render the morning screen: one table per section, as HTML (with clickable Kalshi links) and plain text.
 
 Columns: Market (a short name such as "WTI > $89.99, Dec 8", linked to its Kalshi page; see label()), Side,
-Price (best ask), Lose % (the model's chance the side loses vs the chance the price implies, 1 - price), Edge
+Price (best ask), Model lose % (the chance the side loses, as used for Edge), Curve lose % (the normal curve alone,
+before the history floor), Price lose % (the loss chance the price implies, 1 - price), Edge
 (expected cents per contract after the taker fee: model win chance - price - fee per contract), Size (contracts
 offered from the best ask up to 0.99), Profit ($ those pay after fees if right), Closes, and in HTML a short Basis
 (what the model rests on). The plain-text version keeps the URL and the full note under each row.
@@ -22,7 +23,7 @@ from . import store
 from .fees import taker_fee
 
 NOTES = store.ROOT / "email_notes.md"
-COLS = ["Market", "Side", "Price", "Lose %", "Edge", "Size", "Profit", "Closes"]
+COLS = ["Market", "Side", "Price", "Model lose %", "Curve lose %", "Price lose %", "Edge", "Size", "Profit", "Closes"]
 HTML_COLS = COLS + ["Basis"]
 
 
@@ -147,6 +148,7 @@ def rows(df: pd.DataFrame, series_titles: dict[str, str], note, labels: dict[str
             "side": str(x.fav_side).upper(),
             "price": price,
             "model": model,
+            "curve": _num(getattr(x, "p_curve", None)),
             "fee": fee_per_contract(price, float(x.depth_contracts)),
             "size": float(x.depth_contracts),
             "profit": float(x.depth_profit),
@@ -169,10 +171,12 @@ def _lose(p: float) -> str:
 
 
 def _fmt(r: dict) -> list[str]:
-    m = r["model"]
-    lose = "" if m is None else f"{_lose(1 - m)} vs {_lose(1 - r['price'])}"
+    m, c = r["model"], r.get("curve")
+    model = "" if m is None else _lose(1 - m)
+    curve = "" if m is None or c is None else _lose(1 - c)
     edge = "" if r["edge"] is None else f"{r['edge']:+.1f}"
-    return [r["side"], f"{r['price']:.2f}", lose, edge, f"{r['size']:,.0f}", f"${r['profit']:,.0f}", r["closes"]]
+    return [r["side"], f"{r['price']:.2f}", model, curve, _lose(1 - r["price"]), edge, f"{r['size']:,.0f}",
+            f"${r['profit']:,.0f}", r["closes"]]
 
 
 def load_notes(path: Path = NOTES) -> list[tuple[str, str]]:
@@ -244,13 +248,15 @@ def html(header: str, sections: list[tuple[str, list[dict]]], notes: list[tuple[
                                       for i, c in enumerate(HTML_COLS)
                                       ) + "</tr>")
         for r in rs:
-            side, price, model, edge, size, profit, close = _fmt(r)
+            side, price, model, curve, mkt, edge, size, profit, close = _fmt(r)
             color = "" if r["edge"] is None else ("color:#1a7f37;" if r["edge"] > 0 else "color:#cf222e;")
             parts.append(
                 f'<tr><td style="{_TD};white-space:nowrap"><a href="{e(r["url"])}" style="color:#0969da;'
                 f'text-decoration:none">{e(r["label"])}</a></td>'
                 f'<td style="{_TD};text-align:right">{side}</td><td style="{_TD};text-align:right">{price}</td>'
                 f'<td style="{_TD};text-align:right;white-space:nowrap">{model}</td>'
+                f'<td style="{_TD};text-align:right;color:#777">{curve}</td>'
+                f'<td style="{_TD};text-align:right">{mkt}</td>'
                 f'<td style="{_TD};text-align:right;{color}font-weight:600">{edge}</td>'
                 f'<td style="{_TD};text-align:right">{size}</td><td style="{_TD};text-align:right">{profit}</td>'
                 f'<td style="{_TD};text-align:right;white-space:nowrap">{close}</td>'

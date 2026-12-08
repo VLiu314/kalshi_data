@@ -280,7 +280,7 @@ def _strike_date(m) -> pd.Timestamp:
 
 
 def annotate(markets: pd.DataFrame, bars: pd.DataFrame | None, now: datetime) -> pd.DataFrame:
-    cols = ["underlying", "spot", "extreme", "vol", "days_left", "sd_away", "p_fav", "strike", "basis"]
+    cols = ["underlying", "spot", "extreme", "vol", "days_left", "sd_away", "p_fav", "p_curve", "strike", "basis"]
     df = markets.copy()
     for c in cols:
         df[c] = None
@@ -314,6 +314,7 @@ def annotate(markets: pd.DataFrame, bars: pd.DataFrame | None, now: datetime) ->
         df.at[i, "sd_away"] = abs(math.log(k / s)) / sig_t if sig_t > 0 and k > 0 else None
         if py is not None:
             pf = py if m.get("fav_side") == "yes" else 1 - py
+            df.at[i, "p_curve"] = pf   # the lognormal curve alone, before the history floor
             # never claim a smaller loss chance than history showed at this strike distance (kdata/tails.py)
             df.at[i, "p_fav"] = tails.floor_fav(pf, df.at[i, "sd_away"], tails.price_table(sym, mode, k > s))
         f = fmt_price
