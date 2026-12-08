@@ -2,7 +2,7 @@
 
 Columns: Market (a short name such as "WTI > $89.99, Dec 8", linked to its Kalshi page; see label()), Side,
 Price (best ask), Model lose % (the chance the side loses, as used for Edge), Curve lose % (the normal curve alone,
-before the history floor), Price lose % (the loss chance the price implies, 1 - price), Edge
+before the history floor or, for card spend, the revision haircut), Price lose % (the loss chance the price implies, 1 - price), Edge
 (expected cents per contract after the taker fee: model win chance - price - fee per contract), Size (contracts
 offered from the best ask up to 0.99), Profit ($ those pay after fees if right), Closes, and in HTML a short Basis
 (what the model rests on). The plain-text version keeps the URL and the full note under each row.

@@ -41,7 +41,9 @@ log = logging.getLogger("screen")
 DISCOVERY_TOP = 15   # discovery markets shown in the email, by payoff at the ask
 DEFAULT_RULES = {"ask_min": 0.97, "ask_max": 0.99, "min_contracts": 10, "max_hours_to_close": 48, "min_profit": 10,
                  # credit card spend section (Carbon Arc model): any close date, cheaper favorites allowed
-                 "cc_ask_min": 0.80, "cc_min_model": 0.95}
+                 "cc_ask_min": 0.80, "cc_min_model": 0.95,
+                 # card spend rows need this many days of the month in: before that it is nearly all forecast
+                 "cc_min_days": 10}
 CC_TOP = 15
 
 
@@ -136,9 +138,9 @@ def table(h: pd.DataFrame) -> list[str]:
     return lines
 
 
-def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
+def screen(dt: str, now: datetime, use_r2: bool, overrides: dict | None = None) -> tuple[str, str, str, int]:
     """(subject, plain-text body, HTML body, number of watchlist hits)."""
-    r = rules()
+    r = {**rules(), **(overrides or {})}
     markets = load(store.partition("snapshots/markets", dt), use_r2)
     if markets is None:
         raise SystemExit(f"No snapshot for {dt}; run `update.py snapshot` first.")
@@ -151,17 +153,19 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
                          load(youtube.VIEWS_STATE, use_r2), now)
     ca_p = load(store.partition("underlying/carbonarc", dt, name="prisms.parquet"), use_r2)
     ca_a = load(store.partition("underlying/carbonarc", dt, name="arrays.parquet"), use_r2)
-    h = carbonarc.annotate(h, ca_p, ca_a)
+    ca_f = load(store.partition("underlying/carbonarc", dt, name="first_prints.parquet"), use_r2)
+    h = carbonarc.annotate(h, ca_p, ca_a, ca_f)
     pw = load(store.partition("underlying/portwatch", dt, name="daily.parquet"), use_r2)
     h = portwatch.annotate(h, pw)
-    cc = card_spend(markets, books, ca_p, ca_a, r, now)
+    cc = card_spend(markets, books, ca_p, ca_a, r, now, ca_f)
     disc = load(store.partition("discovery", dt), use_r2)
     dh = depth(hits(disc, r, now), None, r["ask_min"]) if disc is not None else pd.DataFrame()
     if len(dh):   # crypto (Coinbase) and chokepoint (PortWatch) markets outside the watchlist get a model too
         dh = portwatch.annotate(underlying.annotate(dh, bars, now), pw)
 
     head = (f"Favorite side asking {r['ask_min']:.2f}-{r['ask_max']:.2f} with ${r['min_profit']:g}+ profit up to 0.99, "
-            f"closing within {r['max_hours_to_close']} h (card spend: any close date, model {r['cc_min_model']:.0%}+). "
+            f"closing within {r['max_hours_to_close']} h (card spend: any close date, model {r['cc_min_model']:.0%}+, "
+            f"{r.get('cc_min_days', 0)}+ days of the month in). "
             f"{len(markets):,} open watchlist markets. Prices as of {as_of(markets, now)}.")
     titles = series_titles(use_r2)
     events = load(store.partition("ref/events", dt), use_r2)
@@ -217,11 +221,13 @@ def series_titles(use_r2: bool) -> dict[str, str]:
     return dict(zip(s["ticker"], s["title"])) if s is not None and "title" in s else {}
 
 
-def card_spend(markets, books, prisms, arrays, r: dict, now: datetime) -> pd.DataFrame:
-    """Card spend markets with a Carbon Arc projection that makes the favorite likely, any close date."""
+def card_spend(markets, books, prisms, arrays, r: dict, now: datetime, first=None) -> pd.DataFrame:
+    """Card spend markets with a Carbon Arc projection that makes the favorite likely, any close date.
+
+    `first` holds the values Kalshi settled past months on (carbonarc.first_prints), for the revision haircut."""
     if prisms is None or markets is None or markets.empty or "rules_primary" not in markets:
         return pd.DataFrame()
-    m = markets[markets["rules_primary"].fillna("").map(lambda s: carbonarc.parse_rules(s) is not None)].copy()
+    m = markets[markets["rules_primary"].fillna("").map(lambda s: "Carbon Arc" in s)].copy()
     if m.empty:
         return m
     close = pd.to_datetime(m["close_time"], utc=True, errors="coerce")
@@ -230,8 +236,11 @@ def card_spend(markets, books, prisms, arrays, r: dict, now: datetime) -> pd.Dat
           & (m["hours_to_close"] > 0)]
     if m.empty:
         return m
-    m = carbonarc.annotate(depth(m, books, r["cc_ask_min"]), prisms, arrays)
-    m = m[m["p_fav"].notna()]
+    m = m[[carbonarc.market_rules(x) is not None for _, x in m.iterrows()]]
+    if m.empty:
+        return m
+    m = carbonarc.annotate(depth(m, books, r["cc_ask_min"]), prisms, arrays, first)
+    m = m[m["p_fav"].notna() & (m["cc_days"].fillna(0).astype(float) >= r.get("cc_min_days", 0))]
     m = m[(m["p_fav"].astype(float) >= r["cc_min_model"]) & (m["depth_profit"] >= r["min_profit"])]
     if m.empty:
         return m
@@ -260,13 +269,16 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true", help="send even if today's screen already went out")
     ap.add_argument("--date", help="snapshot date (New York), default today")
     ap.add_argument("--dry-run", action="store_true", help="print only, don't send")
+    ap.add_argument("--rule", action="append", default=[], metavar="KEY=VALUE",
+                    help="override a [rules] value for this run, e.g. --rule cc_min_days=0 with --dry-run")
     a = ap.parse_args(argv)
+    overrides = {k: float(v) for k, v in (x.split("=", 1) for x in a.rule)}
     now = datetime.now(timezone.utc)
     dt = a.date or today_ny(now)
     if a.push and not a.force and not a.dry_run and already_sent(dt):
         print(f"Screen for {dt} already sent; nothing to do (use --force to resend).")
         return 0
-    subject, body, body_html, _ = screen(dt, now, a.push)
+    subject, body, body_html, _ = screen(dt, now, a.push, overrides)
     print(f"# {subject}\n\n```\n{body}```")
     if a.dry_run:
         return 0
