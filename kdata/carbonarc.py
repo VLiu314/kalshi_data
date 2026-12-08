@@ -92,10 +92,14 @@ def main(argv=None) -> int:
         from .screen import load
         mk = load(store.partition("snapshots/markets", dt), a.push)
         if mk is not None and "rules_primary" in mk:
-            first = first_prints(Client(), mk)
-            rel = store.partition("underlying/carbonarc", dt, name="first_prints.parquet")
-            store.write_parquet(first, store.DATA / rel)
-            written.append(rel)
+            try:
+                first = first_prints(Client(), mk)
+            except Exception as e:   # the screen then shows unadjusted card spend odds rather than none
+                log.warning("could not read settled card spend values (%s)", e)
+            if first is not None:
+                rel = store.partition("underlying/carbonarc", dt, name="first_prints.parquet")
+                store.write_parquet(first, store.DATA / rel)
+                written.append(rel)
     if a.push:
         upload(written)
     lines = [f"# Carbon Arc Prisms {dt}", "",
