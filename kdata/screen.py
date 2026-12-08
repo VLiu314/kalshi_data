@@ -138,9 +138,9 @@ def table(h: pd.DataFrame) -> list[str]:
     return lines
 
 
-def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
+def screen(dt: str, now: datetime, use_r2: bool, overrides: dict | None = None) -> tuple[str, str, str, int]:
     """(subject, plain-text body, HTML body, number of watchlist hits)."""
-    r = rules()
+    r = {**rules(), **(overrides or {})}
     markets = load(store.partition("snapshots/markets", dt), use_r2)
     if markets is None:
         raise SystemExit(f"No snapshot for {dt}; run `update.py snapshot` first.")
@@ -269,13 +269,16 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true", help="send even if today's screen already went out")
     ap.add_argument("--date", help="snapshot date (New York), default today")
     ap.add_argument("--dry-run", action="store_true", help="print only, don't send")
+    ap.add_argument("--rule", action="append", default=[], metavar="KEY=VALUE",
+                    help="override a [rules] value for this run, e.g. --rule cc_min_days=0 with --dry-run")
     a = ap.parse_args(argv)
+    overrides = {k: float(v) for k, v in (x.split("=", 1) for x in a.rule)}
     now = datetime.now(timezone.utc)
     dt = a.date or today_ny(now)
     if a.push and not a.force and not a.dry_run and already_sent(dt):
         print(f"Screen for {dt} already sent; nothing to do (use --force to resend).")
         return 0
-    subject, body, body_html, _ = screen(dt, now, a.push)
+    subject, body, body_html, _ = screen(dt, now, a.push, overrides)
     print(f"# {subject}\n\n```\n{body}```")
     if a.dry_run:
         return 0
