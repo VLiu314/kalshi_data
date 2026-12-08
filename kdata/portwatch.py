@@ -6,7 +6,7 @@ PortWatch is above 50 from Dec 7, 2026 to Dec 13, 2026" (a weekly sum of daily c
 single-day number of transit calls ... is above 9 from ... to ..." (the week's top day), or "If the highest daily
 number ... is at least 5 in Dec 2026" (the month's top day).
 
-Data: PortWatch's public ArcGIS feature service Daily_Chokepoints_Data (no key; LAYER_URL). Fields used: date (epoch ms), portid, portname, n_total (all vessel types). PortWatch updates
+Data: PortWatch's public ArcGIS feature service (no key). Layer: Daily_Chokepoints_Data (LAYER_URL). Fields used: date (epoch ms), portid, portname, n_total (all vessel types). PortWatch updates
 weekly (Tuesdays, 9 AM ET), so the latest days of a week are usually not in yet.
 
     underlying/portwatch/dt=YYYY-MM-DD/daily.parquet   date, portid, portname, n_total (last LOOKBACK_DAYS)
@@ -33,38 +33,10 @@ from .snapshot import today_ny, upload
 
 log = logging.getLogger("portwatch")
 
-# Daily chokepoint transit calls. (The dataset 83b1bbc7b3354c5fb1f40673bb8f852e is the sibling Daily_Ports_Data
-# layer: port calls by port, not chokepoint transits.)
+# Daily chokepoint transit calls. (Dataset 83b1bbc7b3354c5fb1f40673bb8f852e on the PortWatch site is the sibling
+# Daily_Ports_Data layer: port calls by port, not chokepoint transits.)
 LAYER_URL = ("https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services/Daily_Chokepoints_Data/"
              "FeatureServer/0")
-LOOKBACK_DAYS)
-
-Model (screen): days of the market's window that PortWatch already reports are taken as known; each day still
-to come is drawn from the chokepoint's last RECENT_DAYS daily counts. Weekly sums use a normal approximation
-(mean and SD of those days, scaled by the days left); "highest day" markets use the share of recent days at or
-under the strike, raised to the number of days left.
-
-    python update.py portwatch [--push] [--explore]
-"""
-from __future__ import annotations
-
-import argparse
-import logging
-import math
-import re
-from datetime import datetime, timedelta, timezone
-
-import pandas as pd
-
-from . import http, store
-from .snapshot import today_ny, upload
-
-log = logging.getLogger("portwatch")
-
-ITEM = "83b1bbc7b3354c5fb1f40673bb8f852e"
-ITEM_URL = "https://www.arcgis.com/sharing/rest/content/items/{}?f=json"
-FALLBACK_URL = ("https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services/Daily_Chokepoints_Data/"
-                "FeatureServer/0")
 LOOKBACK_DAYS = 400
 RECENT_DAYS = 28
 PAGE = 1000
