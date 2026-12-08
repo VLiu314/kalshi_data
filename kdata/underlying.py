@@ -15,7 +15,8 @@ low, close, source):
 `annotate(markets, bars, now)` adds to each market: underlying, spot, extreme (the high or low since the
 market opened, for "ever above/below" markets), vol (daily, 60 days), days_left, sd_away (log distance from
 spot to the strike in standard deviations over the time left) and p_fav (model chance the favorite side wins:
-lognormal, zero drift; reflection principle for "ever above/below"). It is a rough guide, not a price.
+lognormal, zero drift; reflection principle for "ever above/below"; the loss chance is floored at the rate
+history showed for that strike distance, kdata/tails.py). It is a rough guide, not a price.
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from . import http, store
+from . import http, store, tails
 from .client import Client, to_float
 from .snapshot import today_ny, upload
 
@@ -278,7 +279,10 @@ def annotate(markets: pd.DataFrame, bars: pd.DataFrame | None, now: datetime) ->
         df.at[i, "vol"], df.at[i, "days_left"], df.at[i, "strike"] = vol, t, k
         df.at[i, "sd_away"] = abs(math.log(k / s)) / sig_t if sig_t > 0 and k > 0 else None
         if py is not None:
-            df.at[i, "p_fav"] = py if m.get("fav_side") == "yes" else 1 - py
+            pf = py if m.get("fav_side") == "yes" else 1 - py
+            # never claim a smaller loss chance than history showed at this strike distance (kdata/tails.py)
+            df.at[i, "p_fav"] = tails.floor_fav(pf, df.at[i, "sd_away"],
+                                                tails.PRICE_TOUCH if mode in ("max", "min") else tails.PRICE_AT)
         f = (lambda v: f"{v:,.4f}") if sym == "DOGE" else (lambda v: f"{v:,.2f}")
         b = f"{sym} {f(s)}" + (f" ({'high' if mode == 'max' else 'low'} {f(ext)})" if ext is not None else "")
         sd = df.at[i, "sd_away"]

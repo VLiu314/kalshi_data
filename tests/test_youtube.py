@@ -72,7 +72,8 @@ def test_annotate_daily_and_period_markets():
                                      "strike 20.0M is 5.9 SD above")
     assert "recent weekly highs 15.1M" in day["yt_line"]
     assert "official channel ~2.5M/day lately (7d avg 2.8M; YouTube API proxy" in day["yt_line"]
-    assert day["p_fav"] > 0.999 and day["yt_line"].endswith("model: NO wins >99.9%")
+    # 5.9 SD under a normal curve, but past settles went 3.5+ SD above the mean 3.8% of the time (kdata/tails.py)
+    assert day["p_fav"] == pytest.approx(1 - 0.038) and day["yt_line"].endswith("model: NO wins 96.2%")
     assert week["p_fav"] < day["p_fav"]          # 8 days left to beat it instead of 1
     assert done["p_fav"] == 1.0                    # a day in the week already beat 14.5M
     assert other["yt_line"] is None
@@ -87,7 +88,7 @@ def test_weekly_highs_model_when_no_daily_settles():
     a = yt.annotate(m, wk, None, NOW).iloc[0]
     assert a["yt_line"].startswith("Olivia Rodrigo: weekly highs avg 8.8M (SD 0.6M, 4 weeks of Kalshi settles); "
                                    "strike 10.5M is 2.8 SD above")
-    assert 0.99 < a["p_fav"] < 1
+    assert 0.95 < a["p_fav"] < 0.97     # floored at the observed tail for 2.8 SD
 
 
 def test_update_channels_searches_once_and_honors_overrides(tmp_path, monkeypatch):

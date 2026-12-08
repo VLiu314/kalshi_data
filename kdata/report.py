@@ -1,9 +1,10 @@
 """Render the morning screen: one table per section, as HTML (with clickable Kalshi links) and plain text.
 
 Columns: Market (a short name such as "WTI > $89.99, Dec 8", linked to its Kalshi page; see label()), Side,
-Price (best ask), Model (chance the side wins), Edge (model minus price, in points), Size (contracts offered from
-the best ask up to 0.99), Profit ($ those pay after fees if right), Closes, and in HTML a short Basis (what the
-model rests on). The plain-text version keeps the URL and the full note under each row.
+Price (best ask), Lose % (the model's chance the side loses vs the chance the price implies, 1 - price), Edge
+(expected cents per contract after the taker fee: model win chance - price - fee per contract), Size (contracts
+offered from the best ask up to 0.99), Profit ($ those pay after fees if right), Closes, and in HTML a short Basis
+(what the model rests on). The plain-text version keeps the URL and the full note under each row.
 
 The "How to read this" section at the bottom comes from email_notes.md at the repo root: one "## Heading" per
 note, then its text. Add a note there and it shows up in the next email.
@@ -18,9 +19,10 @@ from pathlib import Path
 import pandas as pd
 
 from . import store
+from .fees import taker_fee
 
 NOTES = store.ROOT / "email_notes.md"
-COLS = ["Market", "Side", "Price", "Model", "Edge", "Size", "Profit", "Closes"]
+COLS = ["Market", "Side", "Price", "Lose %", "Edge", "Size", "Profit", "Closes"]
 HTML_COLS = COLS + ["Basis"]
 
 
@@ -145,19 +147,32 @@ def rows(df: pd.DataFrame, series_titles: dict[str, str], note, labels: dict[str
             "side": str(x.fav_side).upper(),
             "price": price,
             "model": model,
-            "edge": None if model is None else 100 * (model - price),
+            "fee": fee_per_contract(price, float(x.depth_contracts)),
             "size": float(x.depth_contracts),
             "profit": float(x.depth_profit),
             "closes": closes(float(x.hours_to_close)),
         })
+        r = out[-1]
+        r["edge"] = None if model is None else 100 * (model - price - r["fee"])
     return out
+
+
+def fee_per_contract(price: float, contracts: float) -> float:
+    """Taker fee per contract for buying `contracts` at `price` in one order (Kalshi rounds the fee up to the
+    cent per order, so small orders pay more per contract: 1 at 0.97 costs 1c, 100 cost 0.21c each)."""
+    n = max(round(contracts), 1)
+    return taker_fee(min(max(price, 0.0), 1.0), n) / n
+
+
+def _lose(p: float) -> str:
+    return "<0.1" if p < 0.001 else f"{100 * p:.1f}"
 
 
 def _fmt(r: dict) -> list[str]:
     m = r["model"]
-    model = "" if m is None else (">99.9%" if m > 0.999 else f"{100 * m:.1f}%")
+    lose = "" if m is None else f"{_lose(1 - m)} vs {_lose(1 - r['price'])}"
     edge = "" if r["edge"] is None else f"{r['edge']:+.1f}"
-    return [r["side"], f"{r['price']:.2f}", model, edge, f"{r['size']:,.0f}", f"${r['profit']:,.0f}", r["closes"]]
+    return [r["side"], f"{r['price']:.2f}", lose, edge, f"{r['size']:,.0f}", f"${r['profit']:,.0f}", r["closes"]]
 
 
 def load_notes(path: Path = NOTES) -> list[tuple[str, str]]:
@@ -234,7 +249,7 @@ def html(header: str, sections: list[tuple[str, list[dict]]], notes: list[tuple[
                 f'<tr><td style="{_TD};white-space:nowrap"><a href="{e(r["url"])}" style="color:#0969da;'
                 f'text-decoration:none">{e(r["label"])}</a></td>'
                 f'<td style="{_TD};text-align:right">{side}</td><td style="{_TD};text-align:right">{price}</td>'
-                f'<td style="{_TD};text-align:right">{model}</td>'
+                f'<td style="{_TD};text-align:right;white-space:nowrap">{model}</td>'
                 f'<td style="{_TD};text-align:right;{color}font-weight:600">{edge}</td>'
                 f'<td style="{_TD};text-align:right">{size}</td><td style="{_TD};text-align:right">{profit}</td>'
                 f'<td style="{_TD};text-align:right;white-space:nowrap">{close}</td>'
