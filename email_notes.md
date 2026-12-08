@@ -8,8 +8,9 @@ next email picks them up. `code` and **bold** render in the HTML email.
 by the time you look.
 
 **Sections**: one table per watchlist group (WTI, DOGE, YouTube, Strait of Hormuz) for markets closing within
-48 hours whose favorite side asks 0.97-0.99; then card spend (any close date, Carbon Arc model at least 95%); on
-Mondays, the best of everything outside the watchlist.
+48 hours whose favorite side asks 0.97-0.99; then card spend (any close date, Carbon Arc model at least 95%);
+then the best of everything else on Kalshi closing within 48 hours (outside the watchlist, no sports), split into
+markets we can model and those we can't yet.
 
 **Market**: short name, condition and period, built from Kalshi's own fields, e.g. "WTI > $89.99, Dec 8" means
 the market on WTI settling above $89.99 on Dec 8. Click it to open the market on Kalshi.
@@ -36,7 +37,7 @@ date the data runs through.
 ## Lose %
 The chance the side loses: the model's figure first, then what the price implies (1 - price). "0.5 vs 3.0" means
 the model thinks this loses half a percent of the time while the market charges as if it loses 3%. Blank means
-there is no model for that market yet (most of the Monday list). The model's figure is never lower than how often
+there is no model for that market yet (the "no model yet" table). The model's figure is never lower than how often
 history showed a loss at the same distance (the history floor, under Model).
 
 ## Model
@@ -49,6 +50,9 @@ never set below what history showed at that distance: in a backtest of four year
 was crossed about 1% of the time a day ahead and touched about 3% of the time within a week, against 0.13% and
 0.27% from the normal curve; over twenty years of WTI, a strike 3 SD below was hit within a month about 1.8% of the
 time (`update.py calibrate`; WTI falls further more often than it rises, so downside strikes get the bigger floor).
+**Crypto** (BTC, ETH, SOL, XRP, DOGE, SHIB, mostly in the "outside the watchlist" tables): the same lognormal
+model on Coinbase prices, with the same kind of history floor from four years of each coin. Kalshi settles on CF
+Benchmarks' indexes, which Coinbase feeds and tracks closely. BNB and HYPE have no Coinbase market, so no model.
 **YouTube**: a normal distribution of the artist's daily views from the last 60 daily
 values Kalshi settled on (or past weekly highs if there are no daily markets); "at any point" markets use the
 chance that any day left beats the strike; each day's chance is floored at how often past settles went that far

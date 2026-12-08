@@ -74,7 +74,18 @@ def test_wti_settles_from_kalshi_with_implied_spot():
 
 def test_fetch_survives_failing_sources():
     bars, errors = u.fetch(NOW, get=doge_get, client=FakeClient(fail=True))
-    assert set(bars["symbol"]) == {"DOGE"} and len(errors) == 2 and all("WTI" in e for e in errors)
+    assert set(bars["symbol"]) == {"BTC", "ETH", "SOL", "XRP", "DOGE", "SHIB"}
+    assert len(errors) == 2 and all("WTI" in e for e in errors)
+
+
+def test_series_info_and_price_format():
+    assert u.series_info("KXBTCD") == ("BTC", "at") and u.series_info("KXETH") == ("ETH", "at")
+    assert u.series_info("KXETHMAXY") == ("ETH", "max") and u.series_info("KXXRPMINMON") == ("XRP", "min")
+    assert u.series_info("KXSHIBAD") == ("SHIB", "at") and u.series_info("KXBTCEVENT") == ("BTC", "at")
+    assert u.series_info("KXWTI") == ("WTI", "at") and u.series_info("KXHYPE") is None
+    assert u.series_info("KXBTCPRICE") is None
+    assert [u.fmt_price(v) for v in (90123.456, 81.21, 1.13991, 0.101234, 0.0000049)] == \
+        ["90,123.46", "81.21", "1.140", "0.1012", "0.000004900"]
 
 
 def test_p_yes_formulas():
