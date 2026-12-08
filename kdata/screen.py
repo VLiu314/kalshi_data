@@ -11,7 +11,7 @@ the market settles your way after taker fees. For DOGE and WTI series it adds th
 high/low so far, how many standard deviations the strike is away and a rough model chance that the favorite
 side wins (kdata/underlying.py; run `update.py underlying` first). For YouTube view markets it adds the
 artist's average daily views and SD from Kalshi's own settled values, recent weekly highs and the official
-channel's daily views from the YouTube API as a proxy (kdata/youtube.py; `update.py youtube`). On Mondays it adds the discovery scan's markets (outside the
+channel's daily views from the YouTube API as a proxy (kdata/youtube.py; `update.py youtube`). Every morning it adds the discovery scan's markets (outside the
 watchlist) that meet the same rules.
 
 The email goes out every morning, also when nothing qualifies, so a missing email means the run broke.
@@ -157,7 +157,8 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
     cc = card_spend(markets, books, ca_p, ca_a, r, now)
     disc = load(store.partition("discovery", dt), use_r2)
     dh = depth(hits(disc, r, now), None, r["ask_min"]) if disc is not None else pd.DataFrame()
-    dh = portwatch.annotate(dh, pw) if len(dh) else dh
+    if len(dh):   # crypto (Coinbase) and chokepoint (PortWatch) markets outside the watchlist get a model too
+        dh = portwatch.annotate(underlying.annotate(dh, bars, now), pw)
 
     head = (f"Favorite side asking {r['ask_min']:.2f}-{r['ask_max']:.2f} with ${r['min_profit']:g}+ profit up to 0.99, "
             f"closing within {r['max_hours_to_close']} h (card spend: any close date, model {r['cc_min_model']:.0%}+). "
@@ -178,9 +179,12 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
         sections.append(("Credit card spend (Carbon Arc model, any close date)",
                          report.rows(cc.sort_values("depth_profit", ascending=False), titles, note, **kw)))
     if len(dh):
-        top = dh.sort_values("depth_profit", ascending=False).head(DISCOVERY_TOP)
-        sections.append((f"Outside the watchlist (Monday scan): top {len(top)} of {len(dh)} by profit",
-                         report.rows(top, titles, note, **kw)))
+        has = dh["p_fav"].notna() if "p_fav" in dh else pd.Series(False, index=dh.index)
+        for label, part in (("modeled (crypto, chokepoints)", dh[has]), ("no model yet", dh[~has])):
+            if len(part):
+                top = part.sort_values("depth_profit", ascending=False).head(DISCOVERY_TOP)
+                sections.append((f"Outside the watchlist, {label}: top {len(top)} of {len(part)} by profit",
+                                 report.rows(top, titles, note, **kw)))
     notes = report.load_notes()
     if len(h):
         subject = f"Kalshi screen {dt}: {len(h)} watchlist market(s) at {r['ask_min']:.2f}+ with liquidity"
