@@ -6,7 +6,8 @@ PortWatch is above 50 from Dec 7, 2026 to Dec 13, 2026" (a weekly sum of daily c
 single-day number of transit calls ... is above 9 from ... to ..." (the week's top day), or "If the highest daily
 number ... is at least 5 in Dec 2026" (the month's top day).
 
-Data: PortWatch's public ArcGIS feature service (no key). Layer: Daily_Chokepoints_Data (LAYER_URL). Fields used: date (epoch ms), portid, portname, n_total (all vessel types). PortWatch updates
+Data: PortWatch's public ArcGIS feature service (no key), layer Daily_Chokepoints_Data (LAYER_URL). Fields used:
+date, portid, portname, n_total (transit calls, all vessel types). PortWatch updates
 weekly (Tuesdays, 9 AM ET), so the latest days of a week are usually not in yet.
 
     underlying/portwatch/dt=YYYY-MM-DD/daily.parquet   date, portid, portname, n_total (last LOOKBACK_DAYS)
@@ -61,7 +62,9 @@ def fetch(since: datetime, get=http.get, url: str | None = None) -> pd.DataFrame
             break
         off += len(feats)
     df = pd.DataFrame(rows, columns=COLS) if rows else pd.DataFrame(columns=COLS)
-    df["date"] = pd.to_datetime(df["date"], unit="ms", utc=True).dt.tz_localize(None).dt.normalize()
+    d = df["date"]   # epoch ms on older layers, "YYYY-MM-DD" (DateOnly) on newer ones
+    d = pd.to_datetime(d, unit="ms", utc=True) if pd.api.types.is_numeric_dtype(d) else pd.to_datetime(d, utc=True)
+    df["date"] = d.dt.tz_localize(None).dt.normalize()
     df["n_total"] = pd.to_numeric(df["n_total"], errors="coerce")
     return df.dropna(subset=["n_total"]).drop_duplicates(["portid", "date"]).sort_values(["portname", "date"]) \
         .reset_index(drop=True)
