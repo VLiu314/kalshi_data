@@ -63,3 +63,10 @@ def test_views_z_scores_against_earlier_values_only():
 def test_tail_table_renders():
     lines = cal.table("x", cal.tail_rows(np.array([0.0, 3.2]), np.array([0.0, 0.0])))
     assert any("| 3 |" in l for l in lines)
+
+
+def test_ewma_vol_reacts_faster_than_rolling():
+    rng = np.random.default_rng(4)
+    r = np.concatenate([rng.normal(0, 0.01, 200), rng.normal(0, 0.05, 10)])
+    c = 100 * np.exp(np.concatenate([[0], np.cumsum(r)]))
+    assert cal._vols(c, 60, "ewma")[-1] > cal._vols(c, 60)[-1]

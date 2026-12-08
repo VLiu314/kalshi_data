@@ -11,7 +11,7 @@ the SD of the last 60 values. A favorite at 97-99c lives on the 1-3% loss tail, 
            the next h bars, scaled the same way; the model's chance is 2 x the one-sided normal tail
     views  YouTube daily views: z = (views_t - mean) / SD of the up to 60 earlier settled values
 
-vol_t uses only data before t (no look-ahead). For each k it prints how often z went past k (upper and lower
+vol_t uses only data before t (no look-ahead). Each price section is repeated with an EWMA vol for comparison. For each k it prints how often z went past k (upper and lower
 tail) next to what the model assumed, and a ratio (2.0x = the model understates that loss chance by half).
 It also fits a Student-t (unit variance) to the one-day moves: the degrees of freedom say how fat the tails are
 (normal = infinity; 3-5 = fat).
@@ -51,17 +51,24 @@ def _phi(x: float) -> float:
 
 # ---- standardized moves ----
 
-def _vols(close: np.ndarray, window: int = WINDOW) -> np.ndarray:
-    """vol[t] = SD of the daily log returns that end at or before t (last `window`), NaN while too few."""
-    r = np.diff(np.log(close))
-    s = pd.Series(r).rolling(window, min_periods=MIN_WINDOW).std().to_numpy()
+EWMA_LAMBDA = 0.94                  # RiskMetrics daily decay: recent days count more
+
+
+def _vols(close: np.ndarray, window: int = WINDOW, method: str = "rolling") -> np.ndarray:
+    """vol[t] from the daily log returns that end at or before t, NaN while fewer than MIN_WINDOW.
+    rolling: SD of the last `window` (what the screen uses). ewma: exponentially weighted, lambda 0.94."""
+    r = pd.Series(np.diff(np.log(close)))
+    if method == "ewma":
+        s = np.sqrt((r * r).ewm(alpha=1 - EWMA_LAMBDA, adjust=True, min_periods=MIN_WINDOW).mean()).to_numpy()
+    else:
+        s = r.rolling(window, min_periods=MIN_WINDOW).std().to_numpy()
     return np.concatenate([[np.nan], s])        # vol[t] uses returns up to bar t
 
 
-def at_z(close, horizon: int, window: int = WINDOW) -> np.ndarray:
+def at_z(close, horizon: int, window: int = WINDOW, method: str = "rolling") -> np.ndarray:
     """ln(P[t+h]/P[t]) / (vol_t sqrt(h)) for every t with a vol and a bar h ahead."""
     c = np.asarray(close, dtype=float)
-    v = _vols(c, window)
+    v = _vols(c, window, method)
     out = []
     for t in range(len(c) - horizon):
         if np.isnan(v[t]) or v[t] <= 0:
@@ -70,11 +77,12 @@ def at_z(close, horizon: int, window: int = WINDOW) -> np.ndarray:
     return np.array(out)
 
 
-def touch_z(close, high, low, horizon: int, window: int = WINDOW) -> tuple[np.ndarray, np.ndarray]:
+def touch_z(close, high, low, horizon: int, window: int = WINDOW,
+            method: str = "rolling") -> tuple[np.ndarray, np.ndarray]:
     """(up, down): highest high and lowest low over bars t+1..t+h, as log distance from close[t] in vol_t sqrt(h).
     down is reported as a positive number (how far below)."""
     c, hi, lo = (np.asarray(x, dtype=float) for x in (close, high, low))
-    v = _vols(c, window)
+    v = _vols(c, window, method)
     up, dn = [], []
     for t in range(len(c) - horizon):
         if np.isnan(v[t]) or v[t] <= 0:
@@ -218,6 +226,14 @@ def section_prices(name: str, src: str, df: pd.DataFrame, at_h: list[int], touch
     for h in touch_h:
         up, dn = touch_z(c, hi, lo, h)
         lines += table(f"Ever above / below within {h} {unit}s (monthly high/low style)", tail_rows(up, dn, "touch"),
+                       "up to", "down to")
+    # same tests with an EWMA vol, to see how much of the gap is vol that reacts too slowly
+    ze = at_z(c, 1, method="ewma")
+    lines += table(f"Same, 1 {unit} ahead, with EWMA vol (lambda {EWMA_LAMBDA})", tail_rows(ze, -ze, "at"))
+    if touch_h:
+        h = touch_h[min(1, len(touch_h) - 1)]
+        up, dn = touch_z(c, hi, lo, h, method="ewma")
+        lines += table(f"Same, ever above / below within {h} {unit}s, with EWMA vol", tail_rows(up, dn, "touch"),
                        "up to", "down to")
     if df_t is not None:
         lines += [f"Student-t fit to one-day moves: **{'normal' if math.isinf(df_t) else f'{df_t:g} degrees of freedom'}**. "
