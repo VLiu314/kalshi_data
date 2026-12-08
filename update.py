@@ -7,6 +7,7 @@
     python update.py underlying [--push]           # daily, before screen: DOGE (Coinbase) and WTI (Yahoo CL=F) bars
     python update.py youtube [--push]              # daily, before screen: artist daily views (Kalshi settles + YouTube API proxy)
     python update.py carbonarc [--push]            # daily, before screen: Carbon Arc Prisms (card spend settlement data)
+    python update.py revisions [--explore]        # how far Carbon Arc revises months after Kalshi settles
     python update.py portwatch [--push]            # daily, before screen: IMF PortWatch chokepoint transits (Hormuz etc.)
     python update.py calibrate [--out F]          # backtest: how often strikes k SD away were really crossed
     python update.py screen [--push]               # daily, after snapshot: email the 97c+ markets to watch today
@@ -29,6 +30,7 @@ COMMANDS = {
     "underlying": ("kdata.underlying", "main"),
     "youtube": ("kdata.youtube", "main"),
     "carbonarc": ("kdata.carbonarc", "main"),
+    "revisions": ("kdata.revisions", "main"),
     "portwatch": ("kdata.portwatch", "main"),
     "query": ("kdata.db", "main"),
     "find": ("kdata.find", "main"),
