@@ -21,8 +21,9 @@ how many standard deviations (SD) the strike is from today's price over the time
 markets (monthly or annual highs and lows) also use the high or low so far, and count the chance of touching the
 strike at any point. Because big moves happen far more often than a normal curve says, the loss chance is
 never set below what history showed at that distance: in a backtest of four years of DOGE, a strike 3 SD away
-was crossed about 1.2% of the time a day ahead and touched about 3.4% of the time within a week, against 0.13%
-and 0.27% from the normal curve (`update.py calibrate`; WTI borrows these rates until it has longer history).
+was crossed about 1% of the time a day ahead and touched about 3% of the time within a week, against 0.13% and
+0.27% from the normal curve; over twenty years of WTI, a strike 3 SD below was hit within a month about 1.8% of the
+time (`update.py calibrate`; WTI falls further more often than it rises, so downside strikes get the bigger floor).
 **YouTube**: a normal distribution of the artist's daily views from the last 60 daily
 values Kalshi settled on (or past weekly highs if there are no daily markets); "at any point" markets use the
 chance that any day left beats the strike; each day's chance is floored at how often past settles went that far

@@ -281,8 +281,7 @@ def annotate(markets: pd.DataFrame, bars: pd.DataFrame | None, now: datetime) ->
         if py is not None:
             pf = py if m.get("fav_side") == "yes" else 1 - py
             # never claim a smaller loss chance than history showed at this strike distance (kdata/tails.py)
-            df.at[i, "p_fav"] = tails.floor_fav(pf, df.at[i, "sd_away"],
-                                                tails.PRICE_TOUCH if mode in ("max", "min") else tails.PRICE_AT)
+            df.at[i, "p_fav"] = tails.floor_fav(pf, df.at[i, "sd_away"], tails.price_table(sym, mode, k > s))
         f = (lambda v: f"{v:,.4f}") if sym == "DOGE" else (lambda v: f"{v:,.2f}")
         b = f"{sym} {f(s)}" + (f" ({'high' if mode == 'max' else 'low'} {f(ext)})" if ext is not None else "")
         sd = df.at[i, "sd_away"]

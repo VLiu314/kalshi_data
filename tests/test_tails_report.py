@@ -6,19 +6,29 @@ import pytest
 from kdata import report, tails
 
 
+AT = tails.price_table("WTI", "at", False)       # WTI falling to a strike below
+
+
 def test_observed_interpolates_and_caps():
-    assert tails.observed(0.5, tails.PRICE_AT) == 0
-    assert tails.observed(3.0, tails.PRICE_AT) == pytest.approx(0.012)
-    assert 0.012 > tails.observed(3.2, tails.PRICE_AT) > 0.0065
-    assert tails.observed(9.0, tails.PRICE_AT) == 0.0065
+    assert tails.observed(0.5, AT) == 0
+    assert tails.observed(3.0, AT) == pytest.approx(0.0088)
+    assert 0.0088 > tails.observed(3.2, AT) > 0.0056
+    assert tails.observed(9.0, AT) == 0.0056
+
+
+def test_price_table_direction_and_kind():
+    assert tails.price_table("WTI", "max", True) == tails.PRICE[("WTI", "touch", "up")]
+    assert tails.price_table("DOGE", "min", False) == tails.PRICE[("DOGE", "touch", "down")]
+    assert tails.price_table("XYZ", "at", True) is None
 
 
 def test_floor_fav_only_raises_loss_chance():
-    assert tails.floor_fav(0.9999, 3.0, tails.PRICE_AT) == pytest.approx(0.988)
-    assert tails.floor_fav(0.85, 1.0, tails.PRICE_AT) == 0.85        # normal already worse than history
-    assert tails.floor_fav(1.0, 3.0, tails.PRICE_TOUCH) == 1.0       # already decided
-    assert tails.floor_fav(0.3, 3.0, tails.PRICE_AT) == 0.3          # underdog side untouched
-    assert tails.floor_fav(0.99, None, tails.PRICE_AT) == 0.99
+    assert tails.floor_fav(0.9999, 3.0, AT) == pytest.approx(1 - 0.0088)
+    assert tails.floor_fav(0.85, 1.0, AT) == 0.85        # normal already worse than history
+    assert tails.floor_fav(1.0, 3.0, AT) == 1.0          # already decided
+    assert tails.floor_fav(0.3, 3.0, AT) == 0.3          # underdog side untouched
+    assert tails.floor_fav(0.99, None, AT) == 0.99
+    assert tails.floor_fav(0.9999, 3.0, None) == 0.9999
 
 
 def test_fee_per_contract_rounds_per_order():
