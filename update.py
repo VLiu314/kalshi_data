@@ -7,6 +7,7 @@
     python update.py underlying [--push]           # daily, before screen: DOGE (Coinbase) and WTI (Yahoo CL=F) bars
     python update.py youtube [--push]              # daily, before screen: artist daily views (Kalshi settles + YouTube API proxy)
     python update.py carbonarc [--push]            # daily, before screen: Carbon Arc Prisms (card spend settlement data)
+    python update.py calibrate [--out F]          # backtest: how often strikes k SD away were really crossed
     python update.py screen [--push]               # daily, after snapshot: email the 97c+ markets to watch today
     python update.py query "SQL" [--local]         # SQL over the R2 tables (views: see kdata/db.py)
     python update.py find KEYWORD [KEYWORD ...]    # search series to add to watchlist.toml
@@ -23,6 +24,7 @@ COMMANDS = {
     "discover": ("kdata.snapshot", "main_discover"),
     "settled": ("kdata.settled", "main"),
     "screen": ("kdata.screen", "main"),
+    "calibrate": ("kdata.calibrate", "main"),
     "underlying": ("kdata.underlying", "main"),
     "youtube": ("kdata.youtube", "main"),
     "carbonarc": ("kdata.carbonarc", "main"),
