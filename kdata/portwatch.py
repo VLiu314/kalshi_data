@@ -6,12 +6,38 @@ PortWatch is above 50 from Dec 7, 2026 to Dec 13, 2026" (a weekly sum of daily c
 single-day number of transit calls ... is above 9 from ... to ..." (the week's top day), or "If the highest daily
 number ... is at least 5 in Dec 2026" (the month's top day).
 
-Data: PortWatch's public ArcGIS feature service (no key). The service URL is read from the dataset's ArcGIS item
-(the dataset Victor pointed to, https://portwatch.imf.org/datasets/<ITEM>/api); FALLBACK_URL is used if that
-lookup fails. Fields used: date (epoch ms), portid, portname, n_total (all vessel types). PortWatch updates
+Data: PortWatch's public ArcGIS feature service Daily_Chokepoints_Data (no key; LAYER_URL). Fields used: date (epoch ms), portid, portname, n_total (all vessel types). PortWatch updates
 weekly (Tuesdays, 9 AM ET), so the latest days of a week are usually not in yet.
 
     underlying/portwatch/dt=YYYY-MM-DD/daily.parquet   date, portid, portname, n_total (last LOOKBACK_DAYS)
+
+Model (screen): days of the market's window that PortWatch already reports are taken as known; each day still
+to come is drawn from the chokepoint's last RECENT_DAYS daily counts. Weekly sums use a normal approximation
+(mean and SD of those days, scaled by the days left); "highest day" markets use the share of recent days at or
+under the strike, raised to the number of days left.
+
+    python update.py portwatch [--push] [--explore]
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import math
+import re
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+
+from . import http, store
+from .snapshot import today_ny, upload
+
+log = logging.getLogger("portwatch")
+
+# Daily chokepoint transit calls. (The dataset 83b1bbc7b3354c5fb1f40673bb8f852e is the sibling Daily_Ports_Data
+# layer: port calls by port, not chokepoint transits.)
+LAYER_URL = ("https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services/Daily_Chokepoints_Data/"
+             "FeatureServer/0")
+LOOKBACK_DAYS)
 
 Model (screen): days of the market's window that PortWatch already reports are taken as known; each day still
 to come is drawn from the chokepoint's last RECENT_DAYS daily counts. Weekly sums use a normal approximation
@@ -47,21 +73,8 @@ COLS = ["date", "portid", "portname", "n_total"]
 
 # ---- fetch ----
 
-def service_url(get=http.get) -> str:
-    """The feature layer behind the PortWatch dataset item, e.g. .../Daily_Chokepoints_Data/FeatureServer/0."""
-    try:
-        url = (get(ITEM_URL.format(ITEM), timeout=30).json() or {}).get("url") or ""
-    except Exception as e:   # noqa: BLE001 - any failure: use the known layer
-        log.info("item lookup failed (%s); using the fallback layer", e)
-        url = ""
-    url = url.rstrip("/")
-    if not url:
-        return FALLBACK_URL
-    return url if re.search(r"/\d+$", url) else url + "/0"
-
-
 def fetch(since: datetime, get=http.get, url: str | None = None) -> pd.DataFrame:
-    url = url or service_url(get)
+    url = url or LAYER_URL
     where = f"date >= timestamp '{since:%Y-%m-%d} 00:00:00'"
     rows, off = [], 0
     while True:
@@ -196,7 +209,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     now = datetime.now(timezone.utc)
     dt = a.date or today_ny(now)
-    url = service_url()
+    url = LAYER_URL
     if a.explore:
         meta = http.get(url, params={"f": "json"}, timeout=30).json()
         print(f"Layer {url}: {meta.get('name')}; fields: "
