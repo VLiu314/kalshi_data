@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from . import http, remote, store, watchlist
+from . import http, remote, store, tails, watchlist
 from .client import Client
 from .snapshot import NY, today_ny, upload
 
@@ -186,6 +186,14 @@ def _phi(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
+def up_tail(z: float) -> float:
+    """P(daily views > strike) for a strike z SD from the mean: the normal tail, floored at the share of past
+    settles that went that far (kdata/tails.py; views spike up far more often than a normal curve says)."""
+    if z >= 0:
+        return max(1 - _phi(z), tails.observed(z, tails.VIEWS_UP))
+    return 1 - max(_phi(z), tails.observed(-z, tails.VIEWS_DOWN))
+
+
 def _m(v: float) -> str:
     return f"{v / 1e6:,.1f}M"
 
@@ -206,6 +214,8 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
         df["yt_line"] = None
     if "p_fav" not in df:
         df["p_fav"] = None
+    if "basis" not in df:
+        df["basis"] = None
     if df.empty:
         return df
     now_ts = pd.Timestamp(now)
@@ -221,6 +231,7 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
             continue
         parts = []
         py = None
+        basis = ""
         if history is not None and len(history):
             h = history[(history["code"] == code)]
             d = h[h["kind"] == "day"].sort_values("date").tail(HISTORY_DAYS)["views"]
@@ -228,6 +239,7 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
             if len(d) >= 5:
                 mu, sd = float(d.mean()), float(d.std())
                 z = (k - mu) / sd if sd > 0 else float("inf")
+                basis = f"avg {_m(mu)}/day, strike {abs(z):.1f} SD {'above' if z > 0 else 'below'}"
                 parts.append(f"{name}: avg {_m(mu)} daily views (SD {_m(sd)}, {len(d)} days of Kalshi settles); "
                              f"strike {_m(k)} is {abs(z):.1f} SD {'above' if z > 0 else 'below'}")
                 n = period_days_left(kind, pd.Timestamp(m["close_time"]), now_ts, date)
@@ -236,16 +248,17 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
                         (dd[(dd["date"] > date - pd.Timedelta(days=7)) & (dd["date"] <= date)]["views"] > k).any():
                     py = 1.0   # a day this week already beat the strike
                 elif n > 0 and sd > 0:
-                    py = 1 - _phi(z) ** n if kind != "day" else 1 - _phi(z)
+                    py = 1 - (1 - up_tail(z)) ** n if kind != "day" else up_tail(z)
             wk = h[h["kind"] == "week"].sort_values("date").tail(12)["views"]
             if len(d) < 5 and kind == "week" and len(wk) >= 4:
                 # no daily settles for this artist: model the week's high from past weekly highs
                 mu, sd = float(wk.mean()), float(wk.std())
                 z = (k - mu) / sd if sd > 0 else float("inf")
+                basis = f"weekly highs avg {_m(mu)}, strike {abs(z):.1f} SD {'above' if z > 0 else 'below'}"
                 parts.append(f"{name}: weekly highs avg {_m(mu)} (SD {_m(sd)}, {len(wk)} weeks of Kalshi settles); "
                              f"strike {_m(k)} is {abs(z):.1f} SD {'above' if z > 0 else 'below'}")
                 if sd > 0:
-                    py = 1 - _phi(z)
+                    py = up_tail(z)
             if len(w):
                 parts.append("recent weekly highs " + ", ".join(_m(x) for x in w))
         if cviews is not None and len(cviews):
@@ -263,6 +276,7 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
             pct = ">99.9" if pf > 0.999 else f"{100 * pf:.1f}"
             line += f"; model: {str(m.get('fav_side')).upper()} wins {pct}%"
         df.at[i, "yt_line"] = line
+        df.at[i, "basis"] = basis or None
     return df
 
 

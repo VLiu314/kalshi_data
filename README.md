@@ -18,7 +18,9 @@ R2 sync with boto3, retry helpers, offline tests with recorded responses and a m
 | 5 | Underlying prices (DOGE, WTI) with strike distance and model odds in the screen | merged |
 | 6 | YouTube views: exact daily views from Kalshi settles + official-channel proxy (YouTube Data API) | merged |
 | 7 | YouTube: artists' own channels, not '- Topic' | merged |
-| 8 | Credit card spend: Carbon Arc month-to-date projection per market, ranked by edge; $10 minimum profit | this PR |
+| 8 | Credit card spend: Carbon Arc month-to-date projection per market, ranked by edge; $10 minimum profit | merged |
+| 9 | Carbon Arc match report | merged |
+| 10 | Morning email as tables with Kalshi links and a "How to read this" section (`email_notes.md`) | this PR |
 
 ## Layout
 
@@ -40,6 +42,7 @@ kdata/
   underlying.py DOGE (Coinbase) and WTI (Kalshi's own settled KXWTI values) prices; strike distance model
   youtube.py  artist daily views: Kalshi's settled YouTube markets (exact) + YouTube Data API channel views (proxy)
   carbonarc.py Carbon Arc Prisms (what the card spend markets settle on): daily pull + month-end projection
+  report.py   renders the screen as HTML/plain-text tables; notes come from email_notes.md
   screen.py   morning screen: email / phone push of the markets to watch today, with orderbook depth
   find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown

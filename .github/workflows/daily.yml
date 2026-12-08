@@ -113,6 +113,14 @@ jobs:
           python update.py carbonarc --push | tee carbonarc.md
           cat carbonarc.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: IMF PortWatch chokepoints
+        if: steps.plan.outputs.screen == 'true'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python update.py portwatch --push | tee portwatch.md
+          cat portwatch.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Morning screen
         if: steps.plan.outputs.screen == 'true'
         env:
