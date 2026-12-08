@@ -8,8 +8,9 @@ next email picks them up. `code` and **bold** render in the HTML email.
 by the time you look.
 
 **Sections**: one table per watchlist group (WTI, DOGE, YouTube, Strait of Hormuz) for markets closing within
-48 hours whose favorite side asks 0.97-0.99; then card spend (any close date, Carbon Arc model at least 95%); on
-Mondays, the best of everything outside the watchlist.
+48 hours whose favorite side asks 0.97-0.99; then card spend (any close date, Carbon Arc model at least 95%);
+then the best of everything else on Kalshi closing within 48 hours (outside the watchlist, no sports), split into
+markets we can model and those we can't yet.
 
 **Market**: short name, condition and period, built from Kalshi's own fields, e.g. "WTI > $89.99, Dec 8" means
 the market on WTI settling above $89.99 on Dec 8. Click it to open the market on Kalshi.
@@ -36,7 +37,7 @@ date the data runs through.
 ## Lose %
 The chance the side loses: the model's figure first, then what the price implies (1 - price). "0.5 vs 3.0" means
 the model thinks this loses half a percent of the time while the market charges as if it loses 3%. Blank means
-there is no model for that market yet (most of the Monday list). The model's figure is never lower than how often
+there is no model for that market yet (the "no model yet" table). The model's figure is never lower than how often
 history showed a loss at the same distance (the history floor, under Model).
 
 ## Model
