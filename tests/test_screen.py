@@ -51,7 +51,7 @@ def test_screen_flags_liquid_markets_with_depth(env):
     assert body.index("DOGE") < body.index("WTI\n")
     # short name from the series title + Kalshi's yes_sub_title
     line = next(ln for ln in body.splitlines() if ln.startswith("WTI oil high > $70"))
-    assert line.split()[5:] == ["YES", "0.97", "125", "$3", "13.0", "h"]   # no model for this row
+    assert line.split()[5:] == ["YES", "0.97", "3.0", "125", "$3", "13.0", "h"]   # no model: only the price lose %
     assert "Prices as of Thu Dec 31, 5:47 AM ET" in body   # no snapshot_ts in the fixture: falls back to now
     assert "https://kalshi.com/markets/kxwtimax/wti-oil-high/kxwtimax-26dec31" in body
     assert "90 min" in body

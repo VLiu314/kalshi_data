@@ -186,9 +186,12 @@ def _phi(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
-def up_tail(z: float) -> float:
+def up_tail(z: float, floor: bool = True) -> float:
     """P(daily views > strike) for a strike z SD from the mean: the normal tail, floored at the share of past
-    settles that went that far (kdata/tails.py; views spike up far more often than a normal curve says)."""
+    settles that went that far (kdata/tails.py; views spike up far more often than a normal curve says).
+    floor=False gives the normal curve alone."""
+    if not floor:
+        return 1 - _phi(z)
     if z >= 0:
         return max(1 - _phi(z), tails.observed(z, tails.VIEWS_UP))
     return 1 - max(_phi(z), tails.observed(-z, tails.VIEWS_DOWN))
@@ -214,8 +217,9 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
         df["yt_line"] = None
     if "p_fav" not in df:
         df["p_fav"] = None
-    if "basis" not in df:
-        df["basis"] = None
+    for c in ("basis", "p_curve"):
+        if c not in df:
+            df[c] = None
     if df.empty:
         return df
     now_ts = pd.Timestamp(now)
@@ -230,7 +234,7 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
         if k is None or pd.isna(k):
             continue
         parts = []
-        py = None
+        py = py_curve = None
         basis = ""
         if history is not None and len(history):
             h = history[(history["code"] == code)]
@@ -246,9 +250,10 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
                 dd = h[h["kind"] == "day"]
                 if kind == "week" and date is not None and \
                         (dd[(dd["date"] > date - pd.Timedelta(days=7)) & (dd["date"] <= date)]["views"] > k).any():
-                    py = 1.0   # a day this week already beat the strike
+                    py = py_curve = 1.0   # a day this week already beat the strike
                 elif n > 0 and sd > 0:
                     py = 1 - (1 - up_tail(z)) ** n if kind != "day" else up_tail(z)
+                    py_curve = 1 - (1 - up_tail(z, False)) ** n if kind != "day" else up_tail(z, False)
             wk = h[h["kind"] == "week"].sort_values("date").tail(12)["views"]
             if len(d) < 5 and kind == "week" and len(wk) >= 4:
                 # no daily settles for this artist: model the week's high from past weekly highs
@@ -259,6 +264,7 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
                              f"strike {_m(k)} is {abs(z):.1f} SD {'above' if z > 0 else 'below'}")
                 if sd > 0:
                     py = up_tail(z)
+                    py_curve = up_tail(z, False)
             if len(w):
                 parts.append("recent weekly highs " + ", ".join(_m(x) for x in w))
         if cviews is not None and len(cviews):
@@ -273,6 +279,8 @@ def annotate(markets: pd.DataFrame, history: pd.DataFrame | None, cviews: pd.Dat
         if py is not None:
             pf = py if m.get("fav_side") == "yes" else 1 - py
             df.at[i, "p_fav"] = pf
+            if py_curve is not None:
+                df.at[i, "p_curve"] = py_curve if m.get("fav_side") == "yes" else 1 - py_curve
             pct = ">99.9" if pf > 0.999 else f"{100 * pf:.1f}"
             line += f"; model: {str(m.get('fav_side')).upper()} wins {pct}%"
         df.at[i, "yt_line"] = line

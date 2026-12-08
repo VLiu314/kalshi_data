@@ -43,6 +43,6 @@ def test_rows_edge_is_net_of_fee_and_lose_column():
     r = report.rows(df, {}, lambda x: "")[0]
     assert r["edge"] == pytest.approx(100 * (0.995 - 0.97 - 0.0021))
     cells = report._fmt(r)
-    assert cells[2] == "0.5 vs 3.0" and cells[3] == "+2.3"
+    assert cells[2:6] == ["0.5", "", "3.0", "+2.3"]   # model, curve (none given), price, edge
     r2 = report.rows(df.assign(p_fav=None), {}, lambda x: "")[0]
     assert r2["edge"] is None and report._fmt(r2)[2] == ""
