@@ -19,13 +19,19 @@ strike at any point. **YouTube**: a normal distribution of the artist's daily vi
 values Kalshi settled on (or past weekly highs if there are no daily markets); "at any point" markets use the
 chance that any day left beats the strike. **Card spend**: the Carbon Arc month-to-date projection: final =
 month so far + (share of the month still to come) x (average daily YoY so far); its SD is that share times the
-spread of the last 12 monthly values.
+spread of the last 12 monthly values. **Hormuz and other chokepoints** (Suez, Panama, Bab el-Mandeb): IMF
+PortWatch daily transit calls, the source Kalshi settles on. Days of the week already reported count as known;
+each day still to come is drawn from the last 28 days. Weekly totals use a normal approximation; "top day"
+markets use the share of the last 28 days above the strike, so a count not seen in 28 days scores as impossible.
 
 ## Edge
 Model minus price, in percentage points. Positive (green): the model thinks the side is underpriced.
 Negative (red): the price is richer than the model.
 
 ## Caveats
+PortWatch publishes once a week (Tuesdays around 9 AM ET, after this email) and runs about a week behind, so
+on most mornings a chokepoint week is all projection, not data.
+
 These are simple models. A normal or lognormal model understates big jumps, especially close to expiry, so
 treat a 99% from the model as "unlikely to lose", not "can't lose". Card spend values are revised upward after
 Kalshi settles (Kalshi pays on an early, lower reading), and that is not in the model yet. YouTube channel views
