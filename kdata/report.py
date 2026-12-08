@@ -213,7 +213,8 @@ def text(header: str, sections: list[tuple[str, list[dict]]], notes: list[tuple[
     if notes:
         out += ["HOW TO READ THIS", ""]
         for h, b in notes:
-            out += [f"{h}: {re.sub(r'[*`]', '', ' '.join(b.split()))}", ""]
+            paras = [re.sub(r"[*`]", "", " ".join(p.split())) for p in re.split(r"\n\s*\n", b) if p.strip()]
+            out += [f"{h.upper()}", *[f"  {p}" for p in paras], ""]
     return "\n".join(out).rstrip() + "\n"
 
 
