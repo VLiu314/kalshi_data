@@ -20,7 +20,9 @@ R2 sync with boto3, retry helpers, offline tests with recorded responses and a m
 | 7 | YouTube: artists' own channels, not '- Topic' | merged |
 | 8 | Credit card spend: Carbon Arc month-to-date projection per market, ranked by edge; $10 minimum profit | merged |
 | 9 | Carbon Arc match report | merged |
-| 10 | Morning email as tables with Kalshi links and a "How to read this" section (`email_notes.md`) | this PR |
+| 10 | Morning email as tables with Kalshi links and a "How to read this" section (`email_notes.md`) | merged |
+| 11-15 | History floors (`calibrate`, `tails.py`), crypto + daily scan, Lose % columns, card spend revision haircut | merged |
+| 16 | `update.py ranges`: NBA/NFL backtest of wide "range" bets (how often a game lands outside 100-360) | this PR |
 
 ## Layout
 
@@ -44,6 +46,7 @@ kdata/
   carbonarc.py Carbon Arc Prisms (what the card spend markets settle on): daily pull + month-end projection
   report.py   renders the screen as HTML/plain-text tables; notes come from email_notes.md
   screen.py   morning screen: email / phone push of the markets to watch today, with orderbook depth
+  ranges.py   NBA/NFL history for wide range bets: miss rate, 95% upper bound, normal and t fits, break-even
   find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown
 watchlist.toml  the series pulled every day
@@ -168,6 +171,22 @@ The screen's **CREDIT CARD SPEND** section lists card spend markets, any close d
 where the model gives the favorite at least 95% (`cc_min_model`) and the contracts up to 0.99 pay at least $10
 after fees (`min_profit`), biggest edge (model minus ask) first. `min_profit` also applies to the main watchlist
 section, which drops the thin markets that only paid a few dollars.
+
+## Sports range bets (`update.py ranges`)
+
+Kalshi's game ranges pay $1 if a stat lands between two bounds (inclusive, overtime counts). Buying a huge range at
+99c makes ~1c, so it only pays if games land outside less than ~0.93% of the time (99c minus the taker fee).
+`update.py ranges` pulls 15 seasons of games from public GitHub releases (NBA: sportsdataverse/ESPN schedules;
+NFL: nflverse schedules and weekly team stats) into `data/ranges/` and, for each range, prints the historical
+misses, the 95% upper bound on the miss rate, a normal and a fat-tailed (Student-t) fit, and the break-even.
+
+```
+python update.py ranges                                            # NBA totals, NFL totals, NFL team passing yards
+python update.py ranges --sport nba --range 100-360 --center 217.5  # centre on tonight's over/under
+python update.py ranges --sport nfl --stat pass --range 0-500 --pass-kind gross --price 0.985
+```
+
+NFL passing yards: net of sacks (the league's official team stat) by default; Kalshi's filing does not say which.
 
 ## Querying
 

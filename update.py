@@ -10,6 +10,7 @@
     python update.py revisions [--explore]        # how far Carbon Arc revises months after Kalshi settles
     python update.py portwatch [--push]            # daily, before screen: IMF PortWatch chokepoint transits (Hormuz etc.)
     python update.py calibrate [--out F]          # backtest: how often strikes k SD away were really crossed
+    python update.py ranges [--sport nba --range 100-360]  # backtest: how often games land outside a wide range
     python update.py screen [--push]               # daily, after snapshot: email the 97c+ markets to watch today
     python update.py query "SQL" [--local]         # SQL over the R2 tables (views: see kdata/db.py)
     python update.py find KEYWORD [KEYWORD ...]    # search series to add to watchlist.toml
@@ -27,6 +28,7 @@ COMMANDS = {
     "settled": ("kdata.settled", "main"),
     "screen": ("kdata.screen", "main"),
     "calibrate": ("kdata.calibrate", "main"),
+    "ranges": ("kdata.ranges", "main"),
     "underlying": ("kdata.underlying", "main"),
     "youtube": ("kdata.youtube", "main"),
     "carbonarc": ("kdata.carbonarc", "main"),
