@@ -25,6 +25,7 @@ import io
 import json
 import logging
 import math
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -44,10 +45,39 @@ SERIES = {
     "KXWTIMAX": ("WTI", "max"), "KXWTIMIN": ("WTI", "min"),
     "KXWTI": ("WTI", "at"), "KXWTIW": ("WTI", "at"),
 }
+# Kalshi crypto series -> Coinbase product. Kalshi settles on CF Benchmarks' real-time indexes (a 60-second average
+# at the stated time, or a trimmed mean for the monthly highs/lows); Coinbase is one of their inputs and tracks
+# them closely. BNB and HYPE have no Coinbase market, so they stay unmodeled.
+CRYPTO = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD", "XRP": "XRP-USD", "DOGE": "DOGE-USD",
+          "SHIBA": "SHIB-USD"}
+_CRYPTO_SERIES = re.compile(r"^KX(BTC|ETH|SOL|XRP|DOGE|SHIBA)(D|E|EVENT|MAXMON|MINMON|MAXY|MINY)?$")
 VOL_DAYS = 60
 COINBASE = "https://api.exchange.coinbase.com/products/{}/candles"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
 BROWSER_UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"}
+
+
+def series_info(series_ticker: str) -> tuple[str, str] | None:
+    """(underlying, mode) for a series we model, e.g. KXBTCD -> ("BTC", "at"), KXETHMAXY -> ("ETH", "max")."""
+    st = str(series_ticker or "").upper()
+    if st in SERIES:
+        return SERIES[st]
+    m = _CRYPTO_SERIES.match(st)
+    if not m:
+        return None
+    sym = "SHIB" if m[1] == "SHIBA" else m[1]
+    suffix = m[2] or ""
+    return sym, ("max" if suffix.startswith("MAX") else "min" if suffix.startswith("MIN") else "at")
+
+
+def fmt_price(v: float) -> str:
+    """Enough digits for any coin: 90,123.45 / 81.21 / 1.1399 / 0.10123 / 0.0000049."""
+    if v is None or v != v:
+        return ""
+    if v >= 100:
+        return f"{v:,.2f}"
+    d = max(2, 3 - math.floor(math.log10(abs(v)))) if v else 2
+    return f"{v:,.{d}f}"
 
 
 # ---- fetch ----
@@ -134,10 +164,13 @@ def first_ok(sources, errors: list[str], label: str):
 
 def fetch(now: datetime, get=http.get, client=None) -> tuple[pd.DataFrame, list[str]]:
     frames, errors = [], []
-    jobs = [("DOGE", "1h", [("coinbase", lambda: coinbase("DOGE-USD", 3600, now - timedelta(days=35), now, get))]),
-            ("DOGE", "1d", [("coinbase", lambda: coinbase("DOGE-USD", 86400, now - timedelta(days=400), now, get))]),
-            ("WTI", None, [("kalshi KXWTI settles", lambda: kalshi_wti(client or Client(), now)),
-                           ("yahoo CL=F", lambda: yahoo("CL=F", "2y", get))])]
+    jobs = []
+    for sym, product in {("SHIB" if k == "SHIBA" else k): v for k, v in CRYPTO.items()}.items():
+        jobs.append((sym, "1h", [("coinbase", lambda p=product: coinbase(p, 3600, now - timedelta(days=35), now, get))]))
+        jobs.append((sym, "1d", [("coinbase", lambda p=product: coinbase(p, 86400, now - timedelta(days=400), now,
+                                                                          get))]))
+    jobs.append(("WTI", None, [("kalshi KXWTI settles", lambda: kalshi_wti(client or Client(), now)),
+                               ("yahoo CL=F", lambda: yahoo("CL=F", "2y", get))]))
     for sym, interval, sources in jobs:
         # one source failing must not sink the others or the screen
         df, src = first_ok(sources, errors, f"{sym} {interval or 'daily'}")
@@ -257,9 +290,10 @@ def annotate(markets: pd.DataFrame, bars: pd.DataFrame | None, now: datetime) ->
     cache = {}
     for i, m in df.iterrows():
         st = m.get("series_ticker") or str(m.get("event_ticker", "")).split("-")[0]
-        if st not in SERIES:
+        info = series_info(st)
+        if not info:
             continue
-        sym, mode = SERIES[st]
+        sym, mode = info
         if sym not in cache:
             cache[sym] = (spot(bars, sym), daily_vol(bars, sym))
         s, vol = cache[sym]
@@ -282,7 +316,7 @@ def annotate(markets: pd.DataFrame, bars: pd.DataFrame | None, now: datetime) ->
             pf = py if m.get("fav_side") == "yes" else 1 - py
             # never claim a smaller loss chance than history showed at this strike distance (kdata/tails.py)
             df.at[i, "p_fav"] = tails.floor_fav(pf, df.at[i, "sd_away"], tails.price_table(sym, mode, k > s))
-        f = (lambda v: f"{v:,.4f}") if sym == "DOGE" else (lambda v: f"{v:,.2f}")
+        f = fmt_price
         b = f"{sym} {f(s)}" + (f" ({'high' if mode == 'max' else 'low'} {f(ext)})" if ext is not None else "")
         sd = df.at[i, "sd_away"]
         df.at[i, "basis"] = b + (f", {sd:.1f} SD away" if sd is not None else "")
@@ -294,10 +328,10 @@ def describe(x) -> str:
     model: NO wins 98.9%'."""
     if getattr(x, "underlying", None) is None or pd.isna(x.underlying):
         return ""
-    fmt = (lambda v: f"{v:,.4f}") if x.underlying == "DOGE" else (lambda v: f"{v:,.2f}")
+    fmt = fmt_price
     parts = [f"{x.underlying} {fmt(x.spot)} now"]
     if x.extreme is not None and not pd.isna(x.extreme):
-        mode = SERIES.get(str(x.series_ticker), ("", ""))[1]
+        mode = (series_info(str(x.series_ticker)) or ("", ""))[1]
         parts[0] += f", {'high' if mode == 'max' else 'low'} since open {fmt(x.extreme)}"
     sd = f" is {x.sd_away:.1f} SD away over {x.days_left:.1f} days" if x.sd_away is not None and not pd.isna(x.sd_away) else ""
     parts.append(f"strike {fmt(x.strike)}{sd}")

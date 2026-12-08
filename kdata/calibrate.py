@@ -245,7 +245,8 @@ def section_prices(name: str, src: str, df: pd.DataFrame, at_h: list[int], touch
     return lines, summary
 
 
-def report(now: datetime, days: int, get=http.get, client=None) -> str:
+def report(now: datetime, days: int, get=http.get, client=None, coins: list[str] | None = None,
+           coins_only: bool = False) -> str:
     lines = [f"# Model calibration, {now:%Y-%m-%d}", "",
              "How often a strike k SD away was actually crossed, vs the model's normal-curve chance. "
              "Ratio above 1 = the model understates the chance of losing.", ""]
@@ -255,6 +256,16 @@ def report(now: datetime, days: int, get=http.get, client=None) -> str:
     except Exception as e:      # one source failing must not sink the rest
         log.warning("DOGE failed: %s", e)
         lines += ["## DOGE", "", f"failed: {e}", ""]
+    for coin in coins or []:   # other Kalshi crypto underlyings (kdata/underlying.CRYPTO), same tests as DOGE
+        product = underlying.CRYPTO.get(coin, f"{coin}-USD")
+        try:
+            d = underlying.coinbase(product, 86400, now - timedelta(days=days), now, get)
+            lines += section_prices(coin, f"Coinbase {product} daily candles", d, [1], [7], "day")[0]
+        except Exception as e:
+            log.warning("%s failed: %s", coin, e)
+            lines += [f"## {coin}", "", f"failed: {e}", ""]
+    if coins and coins_only:
+        return "\n".join(lines)
     try:
         w, src = wti_daily(now, get, client)
         if w is None or len(w) < MIN_WINDOW + 5:
@@ -286,8 +297,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="update.py calibrate")
     ap.add_argument("--days", type=int, default=1500, help="days of DOGE history (default 1500)")
     ap.add_argument("--out", help="also write the report to this file")
+    ap.add_argument("--coins", default="", help="also test these Kalshi crypto underlyings, e.g. BTC,ETH,SOL,XRP")
+    ap.add_argument("--coins-only", action="store_true", help="with --coins: skip WTI and YouTube")
     a = ap.parse_args(argv)
-    text = report(datetime.now(timezone.utc), a.days)
+    coins = [c.strip().upper() for c in a.coins.split(",") if c.strip()]
+    text = report(datetime.now(timezone.utc), a.days, coins=coins, coins_only=a.coins_only)
     if a.out:
         with open(a.out, "w") as f:
             f.write(text)

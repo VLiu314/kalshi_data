@@ -60,13 +60,14 @@ jobs:
           DOW=$(TZ=America/New_York date +%u)   # 1 = Monday
           SNAP=false; DISC=false; SETT=false; SCRN=false
           case "$COMMAND" in
-            snapshot) SNAP=true; SCRN=true ;;
+            snapshot) SNAP=true; DISC=true; SCRN=true ;;   # the morning run: discovery scan every day
             discover) DISC=true ;;
             settled) SETT=true ;;
             screen) SCRN=true ;;
             all) SNAP=true; DISC=true; SETT=true; SCRN=true ;;
           esac
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$DOW" = "1" ]; then DISC=true; SETT=true; fi
+          # settled results weekly, on the Monday morning run (cron or the Cloudflare Worker's dispatch)
+          if [ "$COMMAND" = "snapshot" ] && [ "$DOW" = "1" ]; then SETT=true; fi
           echo "snapshot=$SNAP" >> "$GITHUB_OUTPUT"
           echo "discover=$DISC" >> "$GITHUB_OUTPUT"
           echo "settled=$SETT" >> "$GITHUB_OUTPUT"
