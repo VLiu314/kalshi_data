@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import requests
 
-from . import alert, carbonarc, remote, report, store, underlying, watchlist, youtube
+from . import alert, carbonarc, portwatch, remote, report, store, underlying, watchlist, youtube
 from .fees import taker_fee
 from .markets import MAX_TRADABLE
 from .snapshot import NY, today_ny, upload
@@ -152,9 +152,12 @@ def screen(dt: str, now: datetime, use_r2: bool) -> tuple[str, str, str, int]:
     ca_p = load(store.partition("underlying/carbonarc", dt, name="prisms.parquet"), use_r2)
     ca_a = load(store.partition("underlying/carbonarc", dt, name="arrays.parquet"), use_r2)
     h = carbonarc.annotate(h, ca_p, ca_a)
+    pw = load(store.partition("underlying/portwatch", dt, name="daily.parquet"), use_r2)
+    h = portwatch.annotate(h, pw)
     cc = card_spend(markets, books, ca_p, ca_a, r, now)
     disc = load(store.partition("discovery", dt), use_r2)
     dh = depth(hits(disc, r, now), None, r["ask_min"]) if disc is not None else pd.DataFrame()
+    dh = portwatch.annotate(dh, pw) if len(dh) else dh
 
     head = (f"Favorite side asking {r['ask_min']:.2f}-{r['ask_max']:.2f} with ${r['min_profit']:g}+ profit up to 0.99, "
             f"closing within {r['max_hours_to_close']} h (card spend: any close date, model {r['cc_min_model']:.0%}+). "
@@ -200,7 +203,8 @@ def as_of(markets: pd.DataFrame, now: datetime) -> str:
 
 def note(x) -> str:
     """The underlying context for a row, without the model %, which has its own column."""
-    u = underlying.describe(x) or _s(getattr(x, "yt_line", None)) or _s(getattr(x, "cc_line", None))
+    u = underlying.describe(x) or _s(getattr(x, "yt_line", None)) or _s(getattr(x, "cc_line", None)) \
+        or _s(getattr(x, "pw_line", None))
     return re.sub(r";? ?model: .*$", "", u)
 
 

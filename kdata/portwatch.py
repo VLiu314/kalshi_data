@@ -65,7 +65,7 @@ def fetch(since: datetime, get=http.get, url: str | None = None) -> pd.DataFrame
     where = f"date >= timestamp '{since:%Y-%m-%d} 00:00:00'"
     rows, off = [], 0
     while True:
-        r = get(f"{url}/query", params={"where": where, "outFields": ",".join(COLS), "orderByFields": "date",
+        r = get(f"{url}/query", params={"where": where, "outFields": "*", "orderByFields": "date",
                                         "resultOffset": off, "resultRecordCount": PAGE, "f": "json"}, timeout=60)
         js = r.json()
         if "error" in js:
@@ -197,6 +197,13 @@ def main(argv=None) -> int:
     now = datetime.now(timezone.utc)
     dt = a.date or today_ny(now)
     url = service_url()
+    if a.explore:
+        meta = http.get(url, params={"f": "json"}, timeout=30).json()
+        print(f"Layer {url}: {meta.get('name')}; fields: "
+              + ", ".join(f"{f.get('name')}:{f.get('type', '')[13:]}" for f in meta.get("fields") or []))
+        js = http.get(f"{url}/query", params={"where": "1=1", "outFields": "*", "resultRecordCount": 2,
+                                              "orderByFields": "date DESC", "f": "json"}, timeout=60).json()
+        print("sample:", [f.get("attributes") for f in js.get("features") or []] or js)
     daily = fetch(now - timedelta(days=LOOKBACK_DAYS), url=url)
     rel = store.partition("underlying/portwatch", dt, name="daily.parquet")
     store.write_parquet(daily, store.DATA / rel)
