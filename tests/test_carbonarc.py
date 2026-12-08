@@ -76,3 +76,77 @@ def test_card_spend_section_ranks_by_edge(tmp_path, monkeypatch):
     assert list(cc["ticker"]) == ["KXBBYCC-05JAN27-T95", "KXBBYCC-05JAN27-T100"]
     body = "\n".join(screen.table(cc))
     assert "closes Mon 23:59 ET, in 14.8 days" in body and "model: YES wins >99.9% before revisions" in body
+
+
+RULES_NEW = ("If the Carbon Arc Prisms growth index for the credit card spend of Best Buy for the United States is "
+             "above {k} index points at December 2026, the market resolves to Yes.")
+SECONDARY_NEW = ("This market uses the first Growth value Carbon Arc publishes for Best Buy in the United States for "
+                 "each specified completed month in the Historical view of the Big Box Credit Card Prism, rounded.")
+
+
+def test_parse_new_wording_takes_prism_from_secondary():
+    assert ca.parse_rules(RULES_NEW.format(k=97), SECONDARY_NEW) == {"kind": "prism", "entity": "Best Buy",
+                                                                     "prism": "Big Box", "month": "2026-12"}
+    assert ca.parse_rules(RULES_NEW.format(k=97))["prism"] is None
+
+
+def test_entity_rows_matches_names_and_skips_foot_traffic():
+    foot = {**CATALOG["prisms"][0], "prism_id": "f1", "title": "QSR Foot Traffic", "insight_label": "Foot Traffic",
+            "data_through": "2026-12-30",
+            "entities": [{**CATALOG["prisms"][0]["entities"][0], "entity_name": "McDonald's"}]}
+    qsr = {**CATALOG["prisms"][0], "prism_id": "q1", "title": "QSR",
+           "entities": [{**CATALOG["prisms"][0]["entities"][0], "entity_name": "McDonald's Corporation"}]}
+    p = ca.prism_rows({"prisms": [foot, qsr] + CATALOG["prisms"]})
+    assert set(ca.entity_rows(p, "Best Buy", "Big Box")["entity_name"]) == {"Best Buy Co"}
+    assert set(ca.entity_rows(p, "Best Buy", None)["entity_name"]) == {"Best Buy Co"}
+    mcd = ca.entity_rows(p, "McDonald's", None)
+    assert set(mcd["entity_name"]) == {"McDonald's Corporation"} and set(mcd["prism"]) == {"QSR"}
+    assert ca.entity_rows(p, "Walmart", None).empty
+
+
+def first_print_rows(gap_bby=3.0):
+    # Kalshi paid the November value less the revision since; Target's series has no settled month
+    return pd.DataFrame([
+        {"series_ticker": "KXBBYCC", "month": "2026-11", "kalshi": 100.0 - gap_bby, "settled_at": "2026-12-05",
+         "kind": "prism", "entity": "Best Buy", "prism": "Big Box", "array": None},
+        {"series_ticker": "KXBIGBOXARRAY", "month": "2026-11", "kalshi": 96.0, "settled_at": "2026-12-05",
+         "kind": "array", "entity": None, "prism": None, "array": "Big Box"},
+    ])
+
+
+def test_revision_haircut_lowers_model_and_keeps_curve():
+    p, a = ca.prism_rows(CATALOG), ca.array_rows(CATALOG)
+    m = pd.DataFrame([{**market("KXBBYCC-05JAN27-T103", RULES_NEW.format(k=103), 103), "rules_secondary": SECONDARY_NEW},
+                      market("KXBIGBOXARRAY-10JAN27-T99", RULES_ARR.format(k=99), 99),
+                      {**market("KXTGTCC-05JAN27-T95", RULES_BBY.replace("Best Buy Co", "Target").format(k=95), 95)}])
+    g = ca.gaps(first_print_rows(), p, a)
+    assert list(g["gap"].round(2)) == [3.0, 4.0]          # Best Buy Co Nov 100 vs 97; array Nov 100 vs 96
+    plain = ca.annotate(m, p, a)
+    out = ca.annotate(m, p, a, first_print_rows())
+    # unadjusted: p_fav is the curve; adjusted: lower, and p_curve keeps the unadjusted value
+    assert out.loc[0, "p_curve"] == pytest.approx(plain.loc[0, "p_fav"])
+    assert out.loc[0, "p_fav"] < plain.loc[0, "p_fav"] - 0.3
+    assert "less 3.0 for revisions (2026-11 revised +3.0 since Kalshi settled) = 101.0" in out.loc[0, "cc_line"]
+    assert out.loc[0, "basis"].startswith("proj 104.0 − 3.0 rev = 101.0 ± ")
+    assert "less 4.0 for revisions" in out.loc[1, "cc_line"]
+    assert "median revision +3.5 across series" in out.loc[2, "cc_line"]   # Target: no settled month of its own
+    assert out.loc[2, "cc_days"] == 20
+
+
+def test_card_spend_needs_min_days(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "DATA", tmp_path)
+    p, a = ca.prism_rows(CATALOG), ca.array_rows(CATALOG)
+    m = pd.DataFrame([market("KXBBYCC-05JAN27-T95", RULES_BBY.format(k=95), 95, ask=0.85)])
+    now = datetime(2026, 12, 21, 10, 47, tzinfo=timezone.utc)
+    r = {**screen.DEFAULT_RULES, "cc_min_days": 21}
+    assert screen.card_spend(m, None, p, a, r, now).empty
+    assert len(screen.card_spend(m, None, p, a, {**r, "cc_min_days": 20}, now)) == 1
+
+
+def test_revisions_backtest():
+    from kdata import revisions
+    g = pd.DataFrame({"series_ticker": ["A", "A", "B"], "month": ["2026-10", "2026-11", "2026-11"],
+                      "kalshi": [97.0, 100.0, 105.0], "carbon_arc": [104.0, 103.5, 108.0], "gap": [7.0, 3.5, 3.0]})
+    bt = revisions.backtest(g)
+    assert len(bt) == 1 and bt.iloc[0]["err_current"] == pytest.approx(-4.0) and bt.iloc[0]["err_adjusted"] == 3.0
+    assert list(revisions.summary(g)["n"]) == [1, 2]

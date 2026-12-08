@@ -1,16 +1,20 @@
-"""How far Carbon Arc revises a month after Kalshi settles on it.
+"""How far Carbon Arc revises a month after Kalshi settles on it, and whether the haircut would have helped.
 
-    python update.py revisions [--explore]
+    python update.py revisions [--date YYYY-MM-DD] [--push] [--copies 2026-12-07 2026-12-08 ...] [--explore]
 
-Kalshi pays card spend markets on an early Carbon Arc print; Carbon Arc keeps revising the month afterwards
-(so far always upward). This compares, for every settled card spend market Kalshi lists, the value Kalshi
-settled on with Carbon Arc's current value for that month, and how each month's value moved between the
-daily catalog copies saved in R2 (underlying/carbonarc/dt=*/).
+Kalshi pays card spend markets on the first value Carbon Arc publishes for a completed month (about 5 days
+after month end; "preliminary values and routine panel restatements are excluded"). Carbon Arc keeps revising
+the month afterwards. This prints:
+
+- every settled (series, month): Kalshi's value, Carbon Arc's current value and the gap, with a summary by month;
+- a backtest of the monthly level forecast: predicting month m's first print from month m-1 by (a) Carbon Arc's
+  current value for m-1, as the unadjusted model does, (b) that less the series' m-1 gap, i.e. Kalshi's own
+  m-1 value, as the adjusted model does;
+- with --copies, how each month's value moved between saved daily catalog copies (underlying/carbonarc/dt=*/).
 """
 from __future__ import annotations
 
 import argparse
-import calendar
 import logging
 import sys
 from datetime import datetime, timezone
@@ -20,80 +24,25 @@ import pandas as pd
 from . import carbonarc, store
 from .client import Client
 from .screen import load
-from .snapshot import today_ny
+from .snapshot import today_ny, upload
 
 log = logging.getLogger("revisions")
 
 
-def _month(rules: str) -> str | None:
-    mo = carbonarc._MONTH_RE.search(rules or "")
-    return f"{mo.group(2)}-{list(calendar.month_name).index(mo.group(1)):02d}" if mo else None
+def summary(g: pd.DataFrame) -> pd.DataFrame:
+    g = g.dropna(subset=["gap"])
+    return g.groupby("month")["gap"].agg(n="count", median="median", mean="mean", sd="std", lo="min", hi="max") \
+        .round(2).reset_index()
 
 
-def explore(c: Client, markets: pd.DataFrame, prisms: pd.DataFrame, arrays: pd.DataFrame) -> list[str]:
-    lines = ["## Explore", ""]
-    m = markets[markets["rules_primary"].fillna("").str.contains("Carbon Arc")]
-    seen = set()
-    for t, g in m.groupby("series_ticker"):
-        r = str(g["rules_primary"].iloc[0])
-        shape = (carbonarc.parse_rules(r) or {}).get("kind", "other") + ("-array" if "Array" in r else "")
-        if shape in seen:
-            continue
-        seen.add(shape)
-        x = g.iloc[0]
-        lines += [f"### open {t} ({shape})", f"primary: {r}", f"secondary: {x.get('rules_secondary')}",
-                  f"close {x.get('close_time')} exp {x.get('expiration_time')} latest_exp "
-                  f"{x.get('latest_expiration_time')}", ""]
-    for t in ("KXBIGBOXARRAY", "KXBBYCC", "KXMCDCC"):
-        s = list(c.markets(series_ticker=t, status="settled", max_pages=1))[:2]
-        for mk in s:
-            lines += [f"### settled {mk.get('ticker')}", f"primary: {mk.get('rules_primary')}",
-                      f"secondary: {mk.get('rules_secondary')}",
-                      "times: " + ", ".join(f"{k}={mk.get(k)}" for k in ("open_time", "close_time", "expiration_time",
-                                                                          "settlement_ts", "latest_expiration_time")),
-                      f"expiration_value={mk.get('expiration_value')} result={mk.get('result')}", ""]
-    # entity names that look like the new wording's company names
-    for name in ("Best Buy", "McDonald", "Walmart", "Amazon", "Delta"):
-        e = prisms[prisms["entity_name"].fillna("").str.contains(name, case=False)]
-        lines.append(f"entity ~{name}: " + "; ".join(sorted({f"{a} / {b} ({d})" for a, b, d in
-                                                              zip(e["entity_name"], e["prism"], e["data_through"])})))
-    # is an array the equal-weight mean of its source prism's companies?
-    lines.append("")
-    for a, g in arrays.groupby("array"):
-        src = g["source_prism_id"].iloc[0]
-        h = prisms[(prisms["prism_id"] == src) & (prisms["series"] == "hist_yoy")]
-        mean = h.groupby("period")["value"].mean()
-        n = h["entity_name"].nunique()
-        tail = g.sort_values("month").tail(6)
-        lines.append(f"array {a} ({n} cos, through {g['data_through'].iloc[0]}): " + ", ".join(
-            f"{mo} {v:.2f} vs mean {mean.get(mo, float('nan')):.2f}" for mo, v in zip(tail["month"], tail["value"])))
-    return lines
-
-
-def gaps(c: Client, markets: pd.DataFrame, prisms: pd.DataFrame, arrays: pd.DataFrame) -> pd.DataFrame:
-    """One row per settled (series, month): Kalshi's settled value vs Carbon Arc's current value."""
-    m = markets[markets["rules_primary"].fillna("").str.contains("Carbon Arc")]
-    rows = []
-    for t, g in m.groupby("series_ticker"):
-        r0 = carbonarc.parse_rules(str(g["rules_primary"].iloc[0]))
-        settled = list(c.historical_markets(series_ticker=t)) + list(c.markets(series_ticker=t, status="settled"))
-        for mk in settled:
-            month = _month(mk.get("rules_primary") or "")
-            try:
-                ev = float(str(mk.get("expiration_value")).replace(",", ""))
-            except (TypeError, ValueError):
-                continue
-            if not month:
-                continue
-            r = carbonarc.parse_rules(mk.get("rules_primary") or "") or (r0 and {**r0, "month": month})
-            what, v = carbonarc.match(r, prisms, arrays) if r else (None, None)
-            rows.append({"series": t, "kind": (r or {}).get("kind"), "month": month, "settled_at":
-                         mk.get("settlement_ts") or mk.get("close_time"), "kalshi": ev, "carbon_arc": v,
-                         "match": what})
-    df = pd.DataFrame(rows, columns=["series", "kind", "month", "settled_at", "kalshi", "carbon_arc", "match"])
-    df = df.drop_duplicates(["series", "month"])
-    df["gap"] = df["carbon_arc"] - df["kalshi"]
-    return df.sort_values(["month", "series"]).reset_index(drop=True)
+def backtest(g: pd.DataFrame) -> pd.DataFrame:
+    """Month m's Kalshi value predicted from month m-1, per series: error of each predictor."""
+    g = g.dropna(subset=["gap"]).sort_values(["series_ticker", "month"])
+    prev = g.groupby("series_ticker").shift(1)
+    out = pd.DataFrame({"series_ticker": g["series_ticker"], "month": g["month"], "kalshi": g["kalshi"],
+                        "prev_month": prev["month"], "err_current": g["kalshi"] - prev["carbon_arc"],
+                        "err_adjusted": g["kalshi"] - prev["kalshi"]})
+    return out.dropna(subset=["prev_month"])
 
 
 def copies(use_r2: bool, days: list[str]) -> pd.DataFrame:
@@ -103,7 +52,7 @@ def copies(use_r2: bool, days: list[str]) -> pd.DataFrame:
         p = load(store.partition("underlying/carbonarc", d, name="prisms.parquet"), use_r2)
         a = load(store.partition("underlying/carbonarc", d, name="arrays.parquet"), use_r2)
         if p is not None and len(p):
-            h = p[p["series"] == "hist_yoy"]
+            h = p[(p["series"] == "hist_yoy") & carbonarc._is_card(p)]
             out.append(pd.DataFrame({"what": h["entity_name"] + " / " + h["prism"], "month": h["period"],
                                      "value": h["value"], "dt": d}))
         if a is not None and len(a):
@@ -115,37 +64,72 @@ def copies(use_r2: bool, days: list[str]) -> pd.DataFrame:
     return df.pivot_table(index=["what", "month"], columns="dt", values="value").reset_index()
 
 
+def explore(markets: pd.DataFrame, prisms: pd.DataFrame) -> list[str]:
+    lines = ["## Rules and names", ""]
+    m = markets[markets["rules_primary"].fillna("").str.contains("Carbon Arc")]
+    for t, g in m.groupby("series_ticker"):
+        r = carbonarc.market_rules(g.iloc[0])
+        rows = carbonarc.entity_rows(prisms, r["entity"], r.get("prism")) if r and r["kind"] == "prism" else None
+        hit = f"{rows['entity_name'].iloc[0]} / {rows['prism'].iloc[0]}" if rows is not None and len(rows) else "-"
+        lines.append(f"- {t}: {r} -> {hit}")
+    return lines
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="update.py revisions")
     ap.add_argument("--date")
-    ap.add_argument("--explore", action="store_true")
+    ap.add_argument("--explore", action="store_true", help="list each series' parsed rules and Carbon Arc match")
+    ap.add_argument("--push", action="store_true", help="save the settled values read from Kalshi to R2 if not there")
     ap.add_argument("--copies", nargs="*", default=[], help="catalog copy dates (YYYY-MM-DD) to compare")
     a = ap.parse_args(argv)
     dt = a.date or today_ny(datetime.now(timezone.utc))
-    use_r2 = True
-    p = load(store.partition("underlying/carbonarc", dt, name="prisms.parquet"), use_r2)
-    ar = load(store.partition("underlying/carbonarc", dt, name="arrays.parquet"), use_r2)
+    p = load(store.partition("underlying/carbonarc", dt, name="prisms.parquet"), True)
+    ar = load(store.partition("underlying/carbonarc", dt, name="arrays.parquet"), True)
     if p is None:
         cat = carbonarc.catalog()
         p, ar = carbonarc.prism_rows(cat), carbonarc.array_rows(cat)
-    mk = load(store.partition("snapshots/markets", dt), use_r2)
-    c = Client()
-    lines = [f"# Carbon Arc revisions {dt}", ""]
-    if a.explore:
-        lines += explore(c, mk, p, ar)
-    g = gaps(c, mk, p, ar)
-    with pd.option_context("display.width", 200, "display.max_rows", 500):
-        lines += ["", f"## Settled vs current ({len(g)} series x month)", "", "```", g.to_string(index=False), "```"]
+    mk = load(store.partition("snapshots/markets", dt), True)
+    first = load(store.partition("underlying/carbonarc", dt, name="first_prints.parquet"), True)
+    if first is None:
+        first = carbonarc.first_prints(Client(), mk)
+        if a.push:
+            rel = store.partition("underlying/carbonarc", dt, name="first_prints.parquet")
+            store.write_parquet(first, store.DATA / rel)
+            upload([rel])
+    g = carbonarc.gaps(first, p, ar)
+    per, pooled, sd = carbonarc.haircuts(g)
+    lines = [f"# Carbon Arc revisions {dt}", "",
+             f"{len(g)} settled series x months, {g['gap'].notna().sum()} matched to Carbon Arc. Haircut used by the "
+             f"screen: each series' latest gap; {pooled if pooled is None else round(pooled, 2)} (median) for series "
+             f"with none; gap SD {sd:.2f}.", ""]
+    with pd.option_context("display.width", 220, "display.max_rows", 1000):
+        lines += ["## Gap by month (Carbon Arc now minus Kalshi's settled value)", "", "```",
+                  summary(g).to_string(index=False), "```", ""]
+        bt = backtest(g)
+        if len(bt):
+            mae = bt[["err_current", "err_adjusted"]].abs().mean()
+            bias = bt[["err_current", "err_adjusted"]].mean()
+            lines += ["## Backtest: next month's Kalshi value from last month's", "",
+                      f"{len(bt)} cases. Mean error (Kalshi minus forecast): current {bias['err_current']:+.2f}, "
+                      f"adjusted {bias['err_adjusted']:+.2f}. Mean absolute error: current "
+                      f"{mae['err_current']:.2f}, adjusted {mae['err_adjusted']:.2f}.", "",
+                      "```", bt.groupby("month")[["err_current", "err_adjusted"]].agg(["mean", "std", "count"])
+                      .round(2).to_string(), "```", ""]
+        lines += ["## Every settled month", "", "```",
+                  g[["series_ticker", "month", "match", "kalshi", "carbon_arc", "gap"]]
+                  .sort_values(["series_ticker", "month"]).to_string(index=False), "```"]
         if a.copies:
-            cp = copies(use_r2, a.copies)
-            if len(cp):
-                cols = [d for d in a.copies if d in cp]
-                cp["move"] = cp[cols[-1]] - cp[cols[0]] if len(cols) > 1 else 0.0
+            cp = copies(True, a.copies)
+            cols = [d for d in a.copies if d in cp]
+            if len(cols) > 1:
+                cp["move"] = cp[cols[-1]] - cp[cols[0]]
                 moved = cp[cp["move"].abs() > 1e-6]
-                lines += ["", f"## Moves between copies {cols[0]} and {cols[-1]}: {len(moved)} of {len(cp)} "
+                lines += ["", f"## Card spend moves between copies {cols[0]} and {cols[-1]}: {len(moved)} of {len(cp)} "
                           "(what, month) changed", "", "```", moved.sort_values("month").tail(80).to_string(index=False),
                           "```"]
+    if a.explore:
+        lines += [""] + explore(mk, p)
     print("\n".join(lines))
     return 0
 
