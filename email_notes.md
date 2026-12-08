@@ -4,15 +4,40 @@ Each "## Heading" below becomes one entry under "How to read this". Add, edit or
 next email picks them up. `code` and **bold** render in the HTML email.
 
 ## Columns
-**Side** and **Price**: the side to buy (the favorite) and its best ask. **Size**: contracts offered from that
-ask up to 0.99. **Profit**: what those contracts pay, after Kalshi's taker fee, if the side wins. **Closes**:
-time until trading stops (h = hours, d = days). **Basis**: what the model rests on (spot and how many SD away
-the strike is, or the projected final value). Prices are from the morning snapshot (time in the header), so
-they may have moved by the time you look. Click a market to open it on Kalshi.
+**Header**: the screen's rules and the time the prices were read (the morning snapshot). Prices may have moved
+by the time you look.
+
+**Sections**: one table per watchlist group (WTI, DOGE, YouTube, Strait of Hormuz) for markets closing within
+48 hours whose favorite side asks 0.97-0.99; then card spend (any close date, Carbon Arc model at least 95%); on
+Mondays, the best of everything outside the watchlist.
+
+**Market**: short name, condition and period, built from Kalshi's own fields, e.g. "WTI > $89.99, Dec 8" means
+the market on WTI settling above $89.99 on Dec 8. Click it to open the market on Kalshi.
+
+**Side**: the side to buy, the favorite: the side with the higher price (YES or NO).
+
+**Price**: the best ask for that side, in dollars per contract that pays $1 if it wins.
+
+**Lose %**: the chance the side loses, model first, then what the price implies (see below).
+
+**Edge**: model's expected profit per contract, in cents, after Kalshi's taker fee (see below).
+
+**Size**: contracts offered from the best ask up to 0.99, all of which you could buy without paying more than
+99c.
+
+**Profit**: what buying all of Size pays, in dollars, after the taker fee, if the side wins.
+
+**Closes**: time until trading stops (min, h = hours, d = days).
+
+**Basis**: what the model rests on: today's price and how many standard deviations (SD) away the strike is (WTI,
+DOGE), the artist's average daily views (YouTube), the projected final value (card spend, PortWatch), with the
+date the data runs through.
 
 ## Lose %
 The chance the side loses: the model's figure first, then what the price implies (1 - price). "0.5 vs 3.0" means
-the model thinks this loses half a percent of the time while the market charges as if it loses 3%.
+the model thinks this loses half a percent of the time while the market charges as if it loses 3%. Blank means
+there is no model for that market yet (most of the Monday list). The model's figure is never lower than how often
+history showed a loss at the same distance (the history floor, under Model).
 
 ## Model
 How the model's chance is worked out. **WTI and DOGE**: lognormal with no drift, using the daily volatility of
