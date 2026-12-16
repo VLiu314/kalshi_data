@@ -50,6 +50,13 @@ PRICE = {
     ("SHIB", "touch", "up"): [0.241, 0.1371, 0.0815, 0.0625, 0.0475, 0.0353],
     ("SHIB", "touch", "down"): [0.3198, 0.1473, 0.0794, 0.0482, 0.0319, 0.0231],
 }
+# Card spend: Carbon Arc monthly YoY, each month vs the average of the 3 before it in SDs of the 12 before it,
+# 588 company-months across all card prisms (`update.py calibrate --card-only`, catalog of 2026-12-15).
+# "up" = month came in above the 3-month level by k SD (hurts NO / "above" bets), "down" = below.
+CARD = {
+    "up": [0.2075, 0.1207, 0.0663, 0.0272, 0.0187, 0.0119],
+    "down": [0.2007, 0.1241, 0.0748, 0.0408, 0.0255, 0.0119],
+}
 VIEWS_UP = [0.265, 0.167, 0.106, 0.045, 0.038, 0.038]      # daily views above mean + k SD
 VIEWS_DOWN = [0.152, 0.106, 0.038, 0.023, 0.015, 0.008]    # daily views below mean - k SD
 

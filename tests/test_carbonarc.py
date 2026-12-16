@@ -56,12 +56,18 @@ def test_annotate_prism_and_array():
                       market("KXBBYCC-05JAN27-T104", RULES_BBY.format(k=104), 104, side="no", ask=0.6),
                       market("KXBIGBOXARRAY-10JAN27-T95", RULES_ARR.format(k=95), 95)])
     out = ca.annotate(m, p, a)
-    assert out.loc[0, "p_fav"] > 0.999
+    # far from the strike: the normal curve says >99.9%, the history floor caps the loss chance at 1.19%
+    assert out.loc[0, "p_curve"] > 0.999 and out.loc[0, "p_fav"] == pytest.approx(1 - ca_tail("down", 3.5))
     assert out.loc[0, "cc_line"].startswith("Carbon Arc Best Buy Co (Big Box): 20/31 days in (data through 2026-12-20), "
                                             "month so far 67.1 index pts, rest of month at 102.6 YoY (this month so far "
                                             "104.0, last 3 months 100.0, weighted by days in), projected final 103.5")
     assert 0.6 < out.loc[1, "p_fav"] < 0.8   # NO > 104 with the final projected at 103.5
-    assert "Big Box Array (2 companies, equal weight)" in out.loc[2, "cc_line"] and out.loc[2, "p_fav"] > 0.999
+    assert "Big Box Array (2 companies, equal weight)" in out.loc[2, "cc_line"] and out.loc[2, "p_fav"] > 0.98
+
+
+def ca_tail(direction, k):
+    from kdata import tails
+    return tails.observed(k, tails.CARD[direction])
 
 
 def test_card_spend_section_ranks_by_edge(tmp_path, monkeypatch):
@@ -117,7 +123,7 @@ def first_print_rows(gap_bby=3.0):
     ])
 
 
-def test_revision_haircut_lowers_model_and_keeps_curve():
+def test_restatement_cut_on_recent_level():
     p, a = ca.prism_rows(CATALOG), ca.array_rows(CATALOG)
     m = pd.DataFrame([{**market("KXBBYCC-05JAN27-T103", RULES_NEW.format(k=103), 103), "rules_secondary": SECONDARY_NEW},
                       market("KXBIGBOXARRAY-10JAN27-T99", RULES_ARR.format(k=99), 99),
@@ -126,13 +132,15 @@ def test_revision_haircut_lowers_model_and_keeps_curve():
     assert list(g["gap"].round(2)) == [3.0, 4.0]          # Best Buy Co Nov 100 vs 97; array Nov 100 vs 96
     plain = ca.annotate(m, p, a)
     out = ca.annotate(m, p, a, first_print_rows())
-    # unadjusted: p_fav is the curve; adjusted: lower, and p_curve keeps the unadjusted value
-    assert out.loc[0, "p_curve"] == pytest.approx(plain.loc[0, "p_fav"])
-    assert out.loc[0, "p_fav"] < plain.loc[0, "p_fav"] - 0.3
-    assert "less 3.0 for revisions (2026-11 revised +3.0 since Kalshi settled) = 100.5" in out.loc[0, "cc_line"]
-    assert out.loc[0, "basis"].startswith("proj 103.5 − 3.0 rev = 100.5 ± ")
-    assert "less 4.0 for revisions" in out.loc[1, "cc_line"]
-    assert "median revision +3.5 across series" in out.loc[2, "cc_line"]   # Target: no settled month of its own
+    # Only the recent-months part of the rest-of-month rate is on the restated scale: Best Buy's Nov gap of 3.0
+    # comes off it, weighted by (share of month left 0.355) x (share of days still to come 0.355) = 0.126
+    adj = 67.1 + (1 - 67.1 / 104) * (20 / 31 * 104 + 11 / 31 * (100 - 3.0))
+    assert f"projected final {adj:.1f} (1 recent months restated +3.0 vs Kalshi's payouts)" in out.loc[0, "cc_line"]
+    assert "last 3 months 100.0 less 3.0 restatement" in out.loc[0, "cc_line"]
+    assert out.loc[0, "basis"].startswith(f"proj {adj:.1f} ± ")
+    assert out.loc[0, "p_fav"] < plain.loc[0, "p_fav"]
+    assert "restated +4.0" in out.loc[1, "cc_line"]                          # the array's own Nov gap
+    assert "median restatement +3.5 across series" in out.loc[2, "cc_line"]   # Target: no settled month of its own
     assert out.loc[2, "cc_days"] == 20
 
 
@@ -177,3 +185,14 @@ def test_early_month_dip_does_not_set_the_rest_of_month():
     assert pr["rest_rate"] == pytest.approx(90.3, abs=0.05)
     assert pr["final"] == pytest.approx(25.3 + (1 - 25.3 / 79.5) * 90.3, abs=0.05)
     assert 5.5 < pr["sd"] < 6.5
+
+
+def test_running_month_to_date_uses_latest_point():
+    ent = {"entity_id": 1, "entity_name": "Chipotle",
+           "mtd_yoy": [{"date": f"2026-12-{d:02d}", "value": v} for d, v in
+                       zip(range(1, 6), [108.7, 106.1, 105.3, 103.0, 100.0])],
+           "hist_yoy": [{"month": f"2026-{mo:02d}", "value": 100.0 + (mo % 2)} for mo in range(1, 12)]
+           + [{"month": "2026-12", "value": 16.0}]}
+    cat = {"prisms": [{**CATALOG["prisms"][0], "data_through": "2026-12-05", "title": "QSR", "entities": [ent]}]}
+    pr = ca.project(ca.prism_rows(cat), "2026-12")
+    assert pr["mtd_rate"] == 100.0 and pr["known_share"] == pytest.approx(0.16)

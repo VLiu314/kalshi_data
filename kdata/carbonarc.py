@@ -225,18 +225,21 @@ RECENT_MONTHS = 3   # months averaged for the "usual" YoY level the rest of the 
 def project(ent: pd.DataFrame, month: str) -> dict | None:
     """Projected final month value for one entity's rows (series mtd_yoy / hist_yoy) of one prism.
 
-    hist_yoy for an unfinished month is cumulative: this month's spend so far over all of last year's month
-    (x100), so it only grows. Each mtd_yoy point is one day's YoY. With known share W of last year's month
-    (estimated as partial / mean daily YoY so far), the final value is partial + (1 - W) x Y, where Y is the YoY
-    expected over the days left: a blend of this month's daily average so far (weight = share of days in) and
-    the average of the last RECENT_MONTHS full months. Early days can be far off the usual level for calendar
-    reasons (Dec 2026: Cyber Monday fell in Dec in 2025 but Nov in 2026), so they don't set the whole rest of the
-    month. The SD is (1 - W) x the spread of the last 12 monthly values, widened by half the gap between this
-    month's rate and the recent level: when the two disagree, the model is unsure which the rest will follow.
-    This is on Carbon Arc's current (revised) scale: see annotate for the revision haircut."""
+    hist_yoy for an unfinished month is the month so far: this month's spend to date over all of last year's
+    month (x100), so it only grows. mtd_yoy is a running month-to-date YoY (spend to date over last year's same
+    days): its day-to-day moves shrink as days pile up (median 8.3 points on days 2-3 vs 1.6 by day 12, Dec
+    2026), so its latest point is this month's rate so far. Known share W of last year's month = partial / that
+    rate; the final value is partial + (1 - W) x Y, where Y is the YoY expected over the days left: a blend of
+    this month's rate (weight = share of days in) and the average of the last RECENT_MONTHS full months. Early
+    days can be far off the usual level (Dec 2026: most card prisms 5-20 points below their recent months), so
+    they don't set the whole rest of the month. The SD is (1 - W) x the spread of the last 12 monthly values,
+    widened by half the gap between this month's rate and the recent level.
+
+    Past months are on Carbon Arc's restated panel, which runs above what Kalshi paid on them; annotate takes
+    that out of the recent-months part of Y (see there)."""
     hist = ent[ent["series"] == "hist_yoy"].drop_duplicates("period", keep="last").set_index("period")["value"].dropna()
     mtd = ent[(ent["series"] == "mtd_yoy") & ent["period"].astype(str).str.startswith(month)] \
-        .drop_duplicates("period", keep="last")["value"].dropna()
+        .drop_duplicates("period", keep="last").sort_values("period")["value"].dropna()
     if month not in hist.index:
         return None
     partial = float(hist[month])
@@ -248,15 +251,17 @@ def project(ent: pd.DataFrame, month: str) -> dict | None:
     if complete or not len(mtd):
         return {"partial": partial, "final": partial, "sd": 0.0 if complete else None, "known_share": 1.0 if complete
                 else None, "days_known": days if complete else len(mtd), "days": days, "through": through}
-    y = float(mtd.mean())
+    y = float(mtd.iloc[-1])
     w = min(max(partial / y, 0.0), 1.0) if y > 0 else len(mtd) / days
     rest = 1 - w
+    recent_months = list(full.tail(RECENT_MONTHS).index)
     recent = float(full.tail(RECENT_MONTHS).mean()) if len(full) else y
     d = min(len(mtd) / days, 1.0)
     mu_y = d * y + (1 - d) * recent
     sd = rest * math.hypot(sd_m, (y - recent) / 2) if sd_m is not None else None
     return {"partial": partial, "final": partial + rest * mu_y, "sd": sd, "known_share": w, "days_known": len(mtd),
-            "days": days, "through": through, "mtd_avg": y, "recent": recent, "rest_rate": mu_y}
+            "days": days, "through": through, "mtd_rate": y, "recent": recent, "recent_months": recent_months,
+            "rest_rate": mu_y, "rest": rest, "d": d}
 
 
 # ---- revisions: Kalshi pays on Carbon Arc's first print, which Carbon Arc later revises (so far upward) ----
@@ -332,21 +337,36 @@ def haircuts(g: pd.DataFrame) -> tuple[dict[str, tuple[float, str]], float | Non
     return per, float(latest.median()), max(sd if sd == sd else MIN_GAP_SD, MIN_GAP_SD)
 
 
+def series_gaps(g: pd.DataFrame) -> dict[str, dict[str, float]]:
+    """{series: {month: gap}} from gaps(): Carbon Arc's restated value minus what Kalshi paid."""
+    out: dict[str, dict[str, float]] = {}
+    for r in g.dropna(subset=["gap"]).itertuples():
+        out.setdefault(r.series_ticker, {})[r.month] = float(r.gap)
+    return out
+
+
 def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.DataFrame | None,
              first: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Add cc_line, p_fav (revision-adjusted model), p_curve (unadjusted), cc_days and basis.
+    """Add cc_line, p_fav (the model, with the history floor), p_curve (normal curve), cc_days and basis.
 
-    Kalshi settles on Carbon Arc's first print; the projection is on Carbon Arc's current, revised scale. So the
-    model takes the series' own gap (current minus what Kalshi paid) for its latest settled month off the whole
-    projected month, or the median gap of all series when it has none, and adds the spread of gaps to the SD.
-    Without `first` (no settled values) p_fav is the unadjusted curve."""
+    Kalshi pays on Carbon Arc's first print for a month. Carbon Arc then restates its panel (Dec 2026: within ~2
+    days of settling; nothing moved between restatements), lifting past months by 1-20 points. This month's data
+    (month so far, running YoY) is on the current panel, as its first print will be; only the recent-months level
+    in the rest-of-month rate is on the restated scale. So the model takes the series' average gap (restated
+    minus paid) over those same months off that part: (share of month left) x (1 - share of days in) x gap. A
+    series with no settled months uses the median latest gap of all series and adds the spread of gaps to the SD.
+    Without `first` nothing is taken off. The win chance is the normal curve at the resulting distance, with its
+    loss chance floored at how often past months moved that far (tails.CARD)."""
+    from . import tails
     df = markets.copy()
     for c in ("cc_line", "p_fav", "p_curve", "basis", "cc_days"):
         if c not in df:
             df[c] = None
     if prisms is None or prisms.empty or df.empty or "rules_primary" not in df:
         return df
-    per, pooled, gap_sd = haircuts(gaps(first, prisms, arrays)) if first is not None else ({}, None, MIN_GAP_SD)
+    g = gaps(first, prisms, arrays) if first is not None else pd.DataFrame()
+    by_series = series_gaps(g) if len(g) else {}
+    _, pooled, gap_sd = haircuts(g) if len(g) else ({}, None, MIN_GAP_SD)
     for i, m in df.iterrows():
         r = market_rules(m)
         k = m.get("floor_strike")
@@ -362,56 +382,59 @@ def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.Data
             if src.empty:
                 continue
             rows = prisms[prisms["prism_id"] == src.iloc[0]]
-            projs = [project(g, r["month"]) for _, g in rows.groupby("entity_name")]
+            projs = [project(g_, r["month"]) for _, g_ in rows.groupby("entity_name")]
             label = f"{r['array']} Array ({len(projs)} companies, equal weight)"
         projs = [p for p in projs if p]
         if not projs:
             continue
-        final = sum(p["final"] for p in projs) / len(projs)
-        partial = sum(p["partial"] for p in projs) / len(projs)
+        avg = lambda key: sum(p[key] for p in projs) / len(projs)  # noqa: E731
+        final, partial = avg("final"), avg("partial")
         sds = [p["sd"] for p in projs if p["sd"] is not None]
         sd = sum(sds) / len(sds) if len(sds) == len(projs) else None   # assume they move together: wide
         p0 = projs[0]
         df.at[i, "cc_days"] = p0["days_known"]
         line = (f"Carbon Arc {label}: {p0['days_known']}/{p0['days']} days in (data through {p0['through']}), "
                 f"month so far {partial:.1f} index pts")
-        if all("rest_rate" in p for p in projs):
-            avg = lambda k: sum(p[k] for p in projs) / len(projs)  # noqa: E731
-            line += (f", rest of month at {avg('rest_rate'):.1f} YoY (this month so far {avg('mtd_avg'):.1f}, last "
-                     f"{RECENT_MONTHS} months {avg('recent'):.1f}, weighted by days in)")
-        line += f", projected final {final:.1f}"
-        cut, why = None, ""
-        if first is not None and sd != 0:
+        cut, why, extra_sd = None, "", 0.0
+        if sd:   # month still running
+            weight = avg("rest") * (1 - avg("d"))
             st = str(m.get("series_ticker") or str(m.get("ticker", "")).split("-")[0])
-            if st in per:
-                cut, mo = per[st]
-                why = f"{mo} revised {cut:+.1f} since Kalshi settled"
+            mine = [v for mo, v in by_series.get(st, {}).items() if mo in p0["recent_months"]]
+            if mine:
+                gap = sum(mine) / len(mine)
+                spread = (pd.Series(mine).std() / math.sqrt(len(mine))) if len(mine) > 1 else MIN_GAP_SD
+                cut, extra_sd = weight * gap, weight * max(spread, 0.5)
+                why = f"{len(mine)} recent months restated {gap:+.1f} vs Kalshi's payouts"
             elif pooled is not None:
-                cut, why = pooled, f"median revision {pooled:+.1f} across series"
+                cut, extra_sd = weight * pooled, weight * gap_sd
+                why = f"median restatement {pooled:+.1f} across series"
+            line += (f", rest of month at {avg('rest_rate') - (cut / avg('rest') if cut else 0):.1f} YoY (this month "
+                     f"so far {avg('mtd_rate'):.1f}, last {RECENT_MONTHS} months {avg('recent'):.1f}"
+                     + (f" less {(cut / weight):.1f} restatement" if cut else "") + ", weighted by days in)")
         adj = final - cut if cut is not None else final
-        sd_adj = math.hypot(sd, gap_sd) if (sd and cut is not None) else sd
-        if cut is not None:
-            line += f", less {cut:.1f} for revisions ({why}) = {adj:.1f}"
-            basis = f"proj {final:.1f} − {cut:.1f} rev = {adj:.1f}" + (f" ± {sd_adj:.1f}" if sd_adj else "")
-        else:
-            basis = f"proj {final:.1f}" + (f" ± {sd:.1f}" if sd else "")
-        df.at[i, "basis"] = basis + f" ({p0['days_known']}/{p0['days']} days in)"
+        sd_adj = math.hypot(sd, extra_sd) if sd else sd
+        line += f", projected final {adj:.1f}" + (f" ({why})" if cut is not None else "")
+        df.at[i, "basis"] = (f"proj {adj:.1f}" + (f" ± {sd_adj:.1f}" if sd_adj else "")
+                             + f" ({p0['days_known']}/{p0['days']} days in)")
         fav = m.get("fav_side")
         if sd:
             z = (adj - float(k)) / sd_adj
             line += f" (SD {sd_adj:.1f}); strike {float(k):g} is {abs(z):.1f} SD {'below' if z > 0 else 'above'}"
-            py, pc = _phi(z), _phi((final - float(k)) / sd)
+            py = _phi(z)
+            pc = py if fav == "yes" else 1 - py
+            # the favorite loses if the month moves toward the strike: up when the strike is above the projection
+            pf = tails.floor_fav(pc, abs(z), tails.CARD["up" if float(k) > adj else "down"])
         elif sd == 0:
             line += f"; month complete, strike {float(k):g}"
-            py = pc = 1.0 if final > float(k) else 0.0
+            py = 1.0 if final > float(k) else 0.0
+            pc = pf = py if fav == "yes" else 1 - py
         else:
-            py = pc = None
-        if py is not None:
-            pf = py if fav == "yes" else 1 - py
+            pc = pf = None
+        if pf is not None:
             df.at[i, "p_fav"] = pf
-            df.at[i, "p_curve"] = pc if fav == "yes" else 1 - pc
+            df.at[i, "p_curve"] = pc
             pct = ">99.9" if pf > 0.999 else ("<0.1" if pf < 0.001 else f"{100 * pf:.1f}")
-            line += f"; model: {str(fav).upper()} wins {pct}%" + ("" if cut is not None else " before revisions")
+            line += f"; model: {str(fav).upper()} wins {pct}%" + ("" if first is not None else " before revisions")
         df.at[i, "cc_line"] = line
     return df
 

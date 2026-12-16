@@ -23,8 +23,7 @@ the market on WTI settling above $89.99 on Dec 8. Click it to open the market on
 the history floor where history shows more losses at that distance (see Model).
 
 **Curve lose %** (grey): the normal curve alone, before the history floor. When it is much smaller than Model
-lose %, the floor is doing the work. For card spend it is the projection before the revision haircut (see
-Model), so the gap to Model lose % shows how much the haircut matters. Blank for PortWatch rows, which have no floor.
+lose %, the floor is doing the work. Blank for PortWatch rows, which have no floor.
 
 **Price lose %**: the loss chance the price implies, 1 - price. 0.97 means 3.0.
 
@@ -63,15 +62,16 @@ Benchmarks' indexes, which Coinbase feeds and tracks closely. BNB and HYPE have 
 values Kalshi settled on (or past weekly highs if there are no daily markets); "at any point" markets use the
 chance that any day left beats the strike; each day's chance is floored at how often past settles went that far
 above the average (views spike up much more often than a normal curve says). **Card spend**: the Carbon Arc month-to-date projection: final =
-month so far + (share of the month still to come) x (YoY for the days left). The YoY for the days left blends
-this month's daily average so far with the average of the last 3 months, leaning on this month more as more days
-come in, because early days can be far off for calendar reasons (Cyber Monday was Dec 1 in 2025 but Nov 30 in
-2026, which made early December look ~15 points weak for retailers). Its SD is that share times the spread of
-the last 12 monthly values, widened by half the gap between this month's rate and the 3-month level. Kalshi pays on Carbon Arc's
-first print for the month, and Carbon Arc revises months upward afterwards (Nov 2026: +1.2 to +14 points, median
-+3.4, within days of settling), while the projection is on the revised scale. So the model takes off the
-series' own revision for its latest settled month (Carbon Arc now minus what Kalshi paid), or the median of all
-series when it has none, and widens the SD by the spread of those revisions. **Hormuz and other chokepoints** (Suez, Panama, Bab el-Mandeb): IMF
+month so far + (share of last year's month still to come) x (YoY for the days left). Carbon Arc's daily figure
+is a running month-to-date YoY, so its latest point is this month's rate so far. The days left run at a blend of
+that rate and the average of the last 3 months, leaning on this month more as days come in (early days can be far
+off: in Dec 2026 most card prisms opened 5-20 points below their recent months). Kalshi pays on Carbon Arc's first
+print; Carbon Arc then restates past months upward (1-20 points within days of settling), so the last-3-months
+level is taken down by the series' own gap between restated values and Kalshi's payouts for those months. This
+month's own data is on the panel the first print will use, so it is not cut. SD: share still to come x the spread
+of the last 12 months, widened by half the gap between this month's rate and the 3-month level. Loss chances are
+floored at how often a month moved that far from its 3-month level (588 company-months: 2 SD about 7% each way,
+3 SD about 2%, vs 2.3% and 0.13% for the normal curve). **Hormuz and other chokepoints** (Suez, Panama, Bab el-Mandeb): IMF
 PortWatch daily transit calls, the source Kalshi settles on. Days of the week already reported count as known;
 each day still to come is drawn from the last 28 days. Weekly totals use a normal approximation; "top day"
 markets use the share of the last 28 days above the strike, so a count not seen in 28 days scores as impossible.
@@ -88,7 +88,6 @@ PortWatch publishes once a week (Tuesdays around 9 AM ET, after this email) and 
 on most mornings a chokepoint week is all projection, not data.
 
 These are simple models. Even with the historical floor, treat a 99% from the model as "unlikely to lose", not
-"can't lose". The card spend revision haircut assumes this
-month will be revised about as much as last month was; the Basis column shows the projection, the haircut and
-the result. YouTube channel views
+"can't lose". The card spend restatement cut assumes this month's
+first print is on the same panel as its month-to-date data; that gets checked when December settles (Jan 5). YouTube channel views
 from the YouTube API are a trend check only; Kalshi settles on YouTube Charts' numbers.
