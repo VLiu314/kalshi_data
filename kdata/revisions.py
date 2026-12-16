@@ -110,6 +110,7 @@ def main(argv=None) -> int:
     ap.add_argument("--date")
     ap.add_argument("--explore", action="store_true", help="list each series' parsed rules and Carbon Arc match")
     ap.add_argument("--push", action="store_true", help="save the settled values read from Kalshi to R2 if not there")
+    ap.add_argument("--entity", action="append", default=[], help="print this company's daily YoY points")
     ap.add_argument("--copies", nargs="*", default=[], help="catalog copy dates (YYYY-MM-DD) to compare")
     a = ap.parse_args(argv)
     dt = a.date or today_ny(datetime.now(timezone.utc))
@@ -169,9 +170,21 @@ def main(argv=None) -> int:
                           "```"]
     if a.explore:
         lines += [""] + explore(mk, p)
+    for e in a.entity:
+        lines += ["", f"## Daily YoY: {e}", "", "```", daily(p, e).to_string(index=False), "```"]
+        rows = carbonarc.entity_rows(p, e, None)
+        h = rows[rows["series"] == "hist_yoy"].drop_duplicates("period", keep="last")
+        lines += ["monthly: " + ", ".join(f"{x} {v:.1f}" for x, v in zip(h["period"].tail(15), h["value"].tail(15)))]
     print("\n".join(lines))
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def daily(prisms: pd.DataFrame, entity: str, prism: str | None = None) -> pd.DataFrame:
+    """One company's daily YoY points (mtd_yoy) for the current month, for checking the projection."""
+    rows = carbonarc.entity_rows(prisms, entity, prism)
+    d = rows[rows["series"] == "mtd_yoy"][["period", "value"]].drop_duplicates("period", keep="last")
+    return d.sort_values("period").reset_index(drop=True)

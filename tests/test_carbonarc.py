@@ -35,9 +35,11 @@ def test_rows_and_projection():
     p, a = ca.prism_rows(CATALOG), ca.array_rows(CATALOG)
     assert len(a) == 1 and set(p["series"]) == {"mtd_yoy", "hist_yoy"}
     pr = ca.project(p[p["entity_name"] == "Best Buy Co"], "2026-12")
-    # known share = 67.1 / 104 = 0.645; final = 67.1 + 0.355 x 104 = 104.0; SD = 0.355 x SD(monthly)
+    # known share = 67.1 / 104 = 0.645; rest of month at 20/31 x 104 + 11/31 x 100 (Sep-Nov average) = 102.58;
+    # final = 67.1 + 0.355 x 102.58 = 103.5; SD = 0.355 x hypot(SD(monthly), (104 - 100) / 2)
     assert pr["known_share"] == pytest.approx(0.645, abs=1e-3)
-    assert pr["final"] == pytest.approx(104.0, abs=0.01) and pr["days_known"] == 20 and pr["days"] == 31
+    assert pr["rest_rate"] == pytest.approx(102.58, abs=0.01) and pr["recent"] == 100
+    assert pr["final"] == pytest.approx(103.5, abs=0.01) and pr["days_known"] == 20 and pr["days"] == 31
     assert 0.3 < pr["sd"] < 1.0
 
 
@@ -56,8 +58,9 @@ def test_annotate_prism_and_array():
     out = ca.annotate(m, p, a)
     assert out.loc[0, "p_fav"] > 0.999
     assert out.loc[0, "cc_line"].startswith("Carbon Arc Best Buy Co (Big Box): 20/31 days in (data through 2026-12-20), "
-                                            "month so far 67.1 index pts, projected final 104.0")
-    assert 0.4 < out.loc[1, "p_fav"] < 0.6
+                                            "month so far 67.1 index pts, rest of month at 102.6 YoY (this month so far "
+                                            "104.0, last 3 months 100.0, weighted by days in), projected final 103.5")
+    assert 0.6 < out.loc[1, "p_fav"] < 0.8   # NO > 104 with the final projected at 103.5
     assert "Big Box Array (2 companies, equal weight)" in out.loc[2, "cc_line"] and out.loc[2, "p_fav"] > 0.999
 
 
@@ -126,8 +129,8 @@ def test_revision_haircut_lowers_model_and_keeps_curve():
     # unadjusted: p_fav is the curve; adjusted: lower, and p_curve keeps the unadjusted value
     assert out.loc[0, "p_curve"] == pytest.approx(plain.loc[0, "p_fav"])
     assert out.loc[0, "p_fav"] < plain.loc[0, "p_fav"] - 0.3
-    assert "less 3.0 for revisions (2026-11 revised +3.0 since Kalshi settled) = 101.0" in out.loc[0, "cc_line"]
-    assert out.loc[0, "basis"].startswith("proj 104.0 − 3.0 rev = 101.0 ± ")
+    assert "less 3.0 for revisions (2026-11 revised +3.0 since Kalshi settled) = 100.5" in out.loc[0, "cc_line"]
+    assert out.loc[0, "basis"].startswith("proj 103.5 − 3.0 rev = 100.5 ± ")
     assert "less 4.0 for revisions" in out.loc[1, "cc_line"]
     assert "median revision +3.5 across series" in out.loc[2, "cc_line"]   # Target: no settled month of its own
     assert out.loc[2, "cc_days"] == 20
@@ -158,3 +161,19 @@ def test_revisions_rescore():
     hist = {"A": pd.Series([98.0, 102.0, 100.0, 104.0], index=["2026-07", "2026-08", "2026-09", "2026-12"])}
     rs = revisions.rescore(bt, hist, 1.0)
     assert rs.iloc[0]["sd_month"] == pytest.approx(2.0) and rs.iloc[0]["z"] == pytest.approx(6 / 5 ** 0.5)
+
+
+def test_early_month_dip_does_not_set_the_rest_of_month():
+    """Dec 2026 case: 11 days in at ~80 YoY vs ~96 the last 3 months (Cyber Monday moved into November)."""
+    ent = {"entity_id": 1, "entity_name": "Dick's Sporting Goods",
+           "mtd_yoy": [{"date": f"2026-12-{d:02d}", "value": 79.5} for d in range(1, 12)],
+           "hist_yoy": [{"month": f"2026-{mo:02d}", "value": v} for mo, v in
+                        zip(range(1, 12), [94.1, 99.7, 94.1, 98.1, 96.9, 97.3, 93.9, 93.0, 99.0, 95.5, 94.4])]
+           + [{"month": "2026-12", "value": 25.3}]}
+    cat = {"prisms": [{**CATALOG["prisms"][0], "data_through": "2026-12-11", "title": "Athletic Wear",
+                       "entities": [ent]}]}
+    pr = ca.project(ca.prism_rows(cat), "2026-12")
+    # rest at 11/31 x 79.5 + 20/31 x 96.3 = 90.3, not 79.5; the 16.8 gap widens the SD to about 6
+    assert pr["rest_rate"] == pytest.approx(90.3, abs=0.05)
+    assert pr["final"] == pytest.approx(25.3 + (1 - 25.3 / 79.5) * 90.3, abs=0.05)
+    assert 5.5 < pr["sd"] < 6.5
