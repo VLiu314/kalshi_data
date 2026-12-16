@@ -110,6 +110,7 @@ def main(argv=None) -> int:
     ap.add_argument("--date")
     ap.add_argument("--explore", action="store_true", help="list each series' parsed rules and Carbon Arc match")
     ap.add_argument("--push", action="store_true", help="save the settled values read from Kalshi to R2 if not there")
+    ap.add_argument("--fill-in", nargs="*", default=None, help="catalog copy dates to measure month-to-date fill-in")
     ap.add_argument("--mtd-check", action="store_true", help="test what the mtd_yoy series is")
     ap.add_argument("--entity", action="append", default=[], help="print this company's daily YoY points")
     ap.add_argument("--copies", nargs="*", default=[], help="catalog copy dates (YYYY-MM-DD) to compare")
@@ -171,6 +172,8 @@ def main(argv=None) -> int:
                           "```"]
     if a.explore:
         lines += [""] + explore(mk, p)
+    if a.fill_in:
+        lines += [""] + fill_in(True, a.fill_in)
     if a.mtd_check:
         lines += [""] + mtd_check(p)
     for e in a.entity:
@@ -231,4 +234,44 @@ def mtd_check(prisms: pd.DataFrame) -> list[str]:
         lines += ["", "Latest month-to-date YoY minus the last 3 months, by prism (median):", "", "```",
                   dp.groupby("prism")["last_minus_3m"].agg(["count", "median"]).round(1)
                   .sort_values("median").to_string(), "```"]
+    return lines
+
+
+def fill_in(use_r2: bool, days: list[str]) -> list[str]:
+    """How much a month-to-date point moves in later catalog copies, by how fresh it was when first seen.
+
+    For each card spend company, date D and copy C: v(D, C) - v(D, newest copy), against (data_through of C) - D.
+    If recent days arrive incomplete and get filled in, fresh points sit below their later value."""
+    rows = []
+    for c in days:
+        p = load(store.partition("underlying/carbonarc", c, name="prisms.parquet"), use_r2)
+        if p is None or p.empty:
+            continue
+        m = p[(p["series"] == "mtd_yoy") & carbonarc._is_card(p)]
+        m = m.assign(copy=c, key=m["prism"] + " / " + m["entity_name"])
+        rows.append(m[["key", "period", "value", "data_through", "copy"]])
+    if not rows:
+        return ["no copies"]
+    df = pd.concat(rows).drop_duplicates(["key", "period", "copy"], keep="last")
+    newest = df[df["copy"] == df["copy"].max()].set_index(["key", "period"])["value"]
+    df = df.join(newest.rename("final"), on=["key", "period"]).dropna(subset=["final"])
+    df = df[df["copy"] < df["copy"].max()]
+    df["lag"] = (pd.to_datetime(df["data_through"]) - pd.to_datetime(df["period"])).dt.days
+    df["move"] = df["final"] - df["value"]
+    t = df.groupby("lag")["move"].agg(n="count", median="median", mean="mean", p10=lambda s: s.quantile(.1),
+                                      p90=lambda s: s.quantile(.9)).round(2).reset_index()
+    lines = ["## Fill-in: later copy minus earlier copy of the same month-to-date point, by days behind data_through",
+             "", "```", t.head(15).to_string(index=False), "```"]
+    hist = []
+    for c in days:
+        p = load(store.partition("underlying/carbonarc", c, name="prisms.parquet"), use_r2)
+        if p is None or p.empty:
+            continue
+        h = p[(p["series"] == "hist_yoy") & carbonarc._is_card(p) & p["period"].isin(["2026-10", "2026-11"])]
+        hist.append(h.assign(copy=c, key=h["prism"] + " / " + h["entity_name"])[["key", "period", "value", "copy"]])
+    if hist:
+        h = pd.concat(hist).pivot_table(index=["key", "period"], columns="copy", values="value")
+        cols = list(h.columns)
+        lines += ["", f"Monthly values for Oct/Nov across copies {cols[0]} .. {cols[-1]}: median change "
+                  + ", ".join(f"{c}: {(h[c] - h[cols[0]]).median():+.2f}" for c in cols[1:])]
     return lines
