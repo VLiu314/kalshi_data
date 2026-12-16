@@ -219,15 +219,21 @@ def _phi(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
+RECENT_MONTHS = 3   # months averaged for the "usual" YoY level the rest of the month is blended toward
+
+
 def project(ent: pd.DataFrame, month: str) -> dict | None:
     """Projected final month value for one entity's rows (series mtd_yoy / hist_yoy) of one prism.
 
     hist_yoy for an unfinished month is cumulative: this month's spend so far over all of last year's month
     (x100), so it only grows. Each mtd_yoy point is one day's YoY. With known share W of last year's month
-    (estimated as partial / mean daily YoY so far), the final value is partial + (1 - W) x Y, where Y is the
-    average daily YoY over the days left: this month's daily average once 7+ days are in, before that last
-    month's value; with the SD of the last 12 monthly values (deliberately wide: it covers level shifts, not
-    just daily noise). This is on Carbon Arc's current (revised) scale: see annotate for the revision haircut."""
+    (estimated as partial / mean daily YoY so far), the final value is partial + (1 - W) x Y, where Y is the YoY
+    expected over the days left: a blend of this month's daily average so far (weight = share of days in) and
+    the average of the last RECENT_MONTHS full months. Early days can be far off the usual level for calendar
+    reasons (Dec 2026: Cyber Monday fell in Dec in 2025 but Nov in 2026), so they don't set the whole rest of the
+    month. The SD is (1 - W) x the spread of the last 12 monthly values, widened by half the gap between this
+    month's rate and the recent level: when the two disagree, the model is unsure which the rest will follow.
+    This is on Carbon Arc's current (revised) scale: see annotate for the revision haircut."""
     hist = ent[ent["series"] == "hist_yoy"].drop_duplicates("period", keep="last").set_index("period")["value"].dropna()
     mtd = ent[(ent["series"] == "mtd_yoy") & ent["period"].astype(str).str.startswith(month)] \
         .drop_duplicates("period", keep="last")["value"].dropna()
@@ -236,7 +242,7 @@ def project(ent: pd.DataFrame, month: str) -> dict | None:
     partial = float(hist[month])
     through = str(ent["data_through"].dropna().max() or "")
     days = calendar.monthrange(int(month[:4]), int(month[5:]))[1]
-    full = hist.drop(month, errors="ignore").tail(12)
+    full = hist[hist.index < month].tail(12)
     sd_m = float(full.std()) if len(full) >= 3 else None
     complete = through >= f"{month}-{days:02d}"
     if complete or not len(mtd):
@@ -245,9 +251,12 @@ def project(ent: pd.DataFrame, month: str) -> dict | None:
     y = float(mtd.mean())
     w = min(max(partial / y, 0.0), 1.0) if y > 0 else len(mtd) / days
     rest = 1 - w
-    mu_y = y if len(mtd) >= 7 else (float(full.iloc[-1]) if len(full) else y)
-    return {"partial": partial, "final": partial + rest * mu_y, "sd": rest * sd_m if sd_m is not None else None,
-            "known_share": w, "days_known": len(mtd), "days": days, "through": through, "mtd_avg": y}
+    recent = float(full.tail(RECENT_MONTHS).mean()) if len(full) else y
+    d = min(len(mtd) / days, 1.0)
+    mu_y = d * y + (1 - d) * recent
+    sd = rest * math.hypot(sd_m, (y - recent) / 2) if sd_m is not None else None
+    return {"partial": partial, "final": partial + rest * mu_y, "sd": sd, "known_share": w, "days_known": len(mtd),
+            "days": days, "through": through, "mtd_avg": y, "recent": recent, "rest_rate": mu_y}
 
 
 # ---- revisions: Kalshi pays on Carbon Arc's first print, which Carbon Arc later revises (so far upward) ----
@@ -365,7 +374,12 @@ def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.Data
         p0 = projs[0]
         df.at[i, "cc_days"] = p0["days_known"]
         line = (f"Carbon Arc {label}: {p0['days_known']}/{p0['days']} days in (data through {p0['through']}), "
-                f"month so far {partial:.1f} index pts, projected final {final:.1f}")
+                f"month so far {partial:.1f} index pts")
+        if all("rest_rate" in p for p in projs):
+            avg = lambda k: sum(p[k] for p in projs) / len(projs)  # noqa: E731
+            line += (f", rest of month at {avg('rest_rate'):.1f} YoY (this month so far {avg('mtd_avg'):.1f}, last "
+                     f"{RECENT_MONTHS} months {avg('recent'):.1f}, weighted by days in)")
+        line += f", projected final {final:.1f}"
         cut, why = None, ""
         if first is not None and sd != 0:
             st = str(m.get("series_ticker") or str(m.get("ticker", "")).split("-")[0])

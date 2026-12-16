@@ -63,8 +63,11 @@ Benchmarks' indexes, which Coinbase feeds and tracks closely. BNB and HYPE have 
 values Kalshi settled on (or past weekly highs if there are no daily markets); "at any point" markets use the
 chance that any day left beats the strike; each day's chance is floored at how often past settles went that far
 above the average (views spike up much more often than a normal curve says). **Card spend**: the Carbon Arc month-to-date projection: final =
-month so far + (share of the month still to come) x (average daily YoY so far, or last month's value until 7
-days are in); its SD is that share times the spread of the last 12 monthly values. Kalshi pays on Carbon Arc's
+month so far + (share of the month still to come) x (YoY for the days left). The YoY for the days left blends
+this month's daily average so far with the average of the last 3 months, leaning on this month more as more days
+come in, because early days can be far off for calendar reasons (Cyber Monday was Dec 1 in 2025 but Nov 30 in
+2026, which made early December look ~15 points weak for retailers). Its SD is that share times the spread of
+the last 12 monthly values, widened by half the gap between this month's rate and the 3-month level. Kalshi pays on Carbon Arc's
 first print for the month, and Carbon Arc revises months upward afterwards (Nov 2026: +1.2 to +14 points, median
 +3.4, within days of settling), while the projection is on the revised scale. So the model takes off the
 series' own revision for its latest settled month (Carbon Arc now minus what Kalshi paid), or the median of all
