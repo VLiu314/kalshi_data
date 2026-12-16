@@ -110,6 +110,8 @@ def main(argv=None) -> int:
     ap.add_argument("--date")
     ap.add_argument("--explore", action="store_true", help="list each series' parsed rules and Carbon Arc match")
     ap.add_argument("--push", action="store_true", help="save the settled values read from Kalshi to R2 if not there")
+    ap.add_argument("--fill-in", nargs="*", default=None, help="catalog copy dates to measure month-to-date fill-in")
+    ap.add_argument("--mtd-check", action="store_true", help="test what the mtd_yoy series is")
     ap.add_argument("--entity", action="append", default=[], help="print this company's daily YoY points")
     ap.add_argument("--copies", nargs="*", default=[], help="catalog copy dates (YYYY-MM-DD) to compare")
     a = ap.parse_args(argv)
@@ -170,6 +172,10 @@ def main(argv=None) -> int:
                           "```"]
     if a.explore:
         lines += [""] + explore(mk, p)
+    if a.fill_in:
+        lines += [""] + fill_in(True, a.fill_in)
+    if a.mtd_check:
+        lines += [""] + mtd_check(p)
     for e in a.entity:
         lines += ["", f"## Daily YoY: {e}", "", "```", daily(p, e).to_string(index=False), "```"]
         rows = carbonarc.entity_rows(p, e, None)
@@ -188,3 +194,84 @@ def daily(prisms: pd.DataFrame, entity: str, prism: str | None = None) -> pd.Dat
     rows = carbonarc.entity_rows(prisms, entity, prism)
     d = rows[rows["series"] == "mtd_yoy"][["period", "value"]].drop_duplicates("period", keep="last")
     return d.sort_values("period").reset_index(drop=True)
+
+
+def mtd_check(prisms: pd.DataFrame) -> list[str]:
+    """Is mtd_yoy one value per single day, or a running (cumulative) month-to-date YoY?
+
+    A running ratio settles down as days pile up: its day-to-day moves shrink roughly like 1/t, and on a completed
+    month its last point equals the month's hist_yoy. Single-day YoY keeps moving by about the same amount."""
+    card = prisms[carbonarc._is_card(prisms)]
+    early, late, ends, dips = [], [], [], []
+    for (pid, ent), g in card.groupby(["prism_id", "entity_name"]):
+        m = g[g["series"] == "mtd_yoy"].drop_duplicates("period", keep="last").sort_values("period")
+        h = g[g["series"] == "hist_yoy"].drop_duplicates("period", keep="last").set_index("period")["value"]
+        v = m["value"].dropna().to_numpy()
+        if len(v) >= 10:
+            d = abs(pd.Series(v).diff()).to_numpy()
+            early.append(d[1:3].mean())
+            late.append(d[-3:].mean())
+        if len(m):
+            month = str(m["period"].iloc[-1])[:7]
+            if month in h.index and len(v):
+                ends.append((ent, g["prism"].iloc[0], month, str(m["period"].iloc[-1]), float(v[-1]), float(h[month]),
+                             float(v.mean())))
+                prev = h[h.index < month].tail(3)
+                if len(prev):
+                    dips.append((g["prism"].iloc[0], ent, float(v[-1]) - float(prev.mean())))
+    lines = ["## mtd_yoy: single days or running month-to-date?", ""]
+    if early:
+        lines.append(f"{len(early)} series with 10+ points. Median |day-to-day move|: days 2-3 {pd.Series(early).median():.2f}, "
+                     f"last 3 days {pd.Series(late).median():.2f} (a running ratio shrinks; single days don't).")
+    e = pd.DataFrame(ends, columns=["entity", "prism", "month", "last_day", "last_mtd", "hist_month", "mean_mtd"])
+    full = e[e["last_day"].str[8:10].astype(int) >= 28]
+    if len(full):
+        lines += ["", f"Months whose mtd runs to month end ({len(full)}): hist_yoy is the month's partial-so-far, so "
+                  "compare it with the last point and the mean:", "", "```",
+                  full.head(40).round(2).to_string(index=False), "```"]
+    dp = pd.DataFrame(dips, columns=["prism", "entity", "last_minus_3m"])
+    if len(dp):
+        lines += ["", "Latest month-to-date YoY minus the last 3 months, by prism (median):", "", "```",
+                  dp.groupby("prism")["last_minus_3m"].agg(["count", "median"]).round(1)
+                  .sort_values("median").to_string(), "```"]
+    return lines
+
+
+def fill_in(use_r2: bool, days: list[str]) -> list[str]:
+    """How much a month-to-date point moves in later catalog copies, by how fresh it was when first seen.
+
+    For each card spend company, date D and copy C: v(D, C) - v(D, newest copy), against (data_through of C) - D.
+    If recent days arrive incomplete and get filled in, fresh points sit below their later value."""
+    rows = []
+    for c in days:
+        p = load(store.partition("underlying/carbonarc", c, name="prisms.parquet"), use_r2)
+        if p is None or p.empty:
+            continue
+        m = p[(p["series"] == "mtd_yoy") & carbonarc._is_card(p)]
+        m = m.assign(copy=c, key=m["prism"] + " / " + m["entity_name"])
+        rows.append(m[["key", "period", "value", "data_through", "copy"]])
+    if not rows:
+        return ["no copies"]
+    df = pd.concat(rows).drop_duplicates(["key", "period", "copy"], keep="last")
+    newest = df[df["copy"] == df["copy"].max()].set_index(["key", "period"])["value"]
+    df = df.join(newest.rename("final"), on=["key", "period"]).dropna(subset=["final"])
+    df = df[df["copy"] < df["copy"].max()]
+    df["lag"] = (pd.to_datetime(df["data_through"]) - pd.to_datetime(df["period"])).dt.days
+    df["move"] = df["final"] - df["value"]
+    t = df.groupby("lag")["move"].agg(n="count", median="median", mean="mean", p10=lambda s: s.quantile(.1),
+                                      p90=lambda s: s.quantile(.9)).round(2).reset_index()
+    lines = ["## Fill-in: later copy minus earlier copy of the same month-to-date point, by days behind data_through",
+             "", "```", t.head(15).to_string(index=False), "```"]
+    hist = []
+    for c in days:
+        p = load(store.partition("underlying/carbonarc", c, name="prisms.parquet"), use_r2)
+        if p is None or p.empty:
+            continue
+        h = p[(p["series"] == "hist_yoy") & carbonarc._is_card(p) & p["period"].isin(["2026-10", "2026-11"])]
+        hist.append(h.assign(copy=c, key=h["prism"] + " / " + h["entity_name"])[["key", "period", "value", "copy"]])
+    if hist:
+        h = pd.concat(hist).pivot_table(index=["key", "period"], columns="copy", values="value")
+        cols = list(h.columns)
+        lines += ["", f"Monthly values for Oct/Nov across copies {cols[0]} .. {cols[-1]}: median change "
+                  + ", ".join(f"{c}: {(h[c] - h[cols[0]]).median():+.2f}" for c in cols[1:])]
+    return lines

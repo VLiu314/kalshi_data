@@ -107,6 +107,24 @@ def views_z(history: pd.DataFrame, window: int = youtube.HISTORY_DAYS, min_n: in
     return np.array(out)
 
 
+def card_z(prisms: pd.DataFrame, recent: int = 3, window: int = 12, min_n: int = 6) -> np.ndarray:
+    """Card spend: each company's full month scored as the screen scores the rest of a month, before any days
+    are in: (value - mean of the previous `recent` months) / SD of the previous `window` (at least min_n)."""
+    from . import carbonarc
+    card = prisms[carbonarc._is_card(prisms) & (prisms["series"] == "hist_yoy")]
+    out = []
+    for _, g in card.groupby(["prism_id", "entity_name"]):
+        h = g.drop_duplicates("period", keep="last").sort_values("period")
+        h = h[h["period"] < str(g["data_through"].max())[:7]]   # complete months only
+        v = h["value"].astype(float).to_numpy()
+        for i in range(min_n, len(v)):
+            prior = v[max(0, i - window):i]
+            sd = prior.std(ddof=1)
+            if sd > 0:
+                out.append((v[i] - prior[-recent:].mean()) / sd)
+    return np.array(out)
+
+
 # ---- tables ----
 
 def tail_rows(up: np.ndarray, down: np.ndarray, model: str = "at", ks=KS) -> list[dict]:
@@ -245,18 +263,28 @@ def section_prices(name: str, src: str, df: pd.DataFrame, at_h: list[int], touch
     return lines, summary
 
 
+class _Skip(Exception):
+    pass
+
+
 def report(now: datetime, days: int, get=http.get, client=None, coins: list[str] | None = None,
-           coins_only: bool = False) -> str:
+           coins_only: bool = False, card: pd.DataFrame | None = None, card_only: bool = False) -> str:
     lines = [f"# Model calibration, {now:%Y-%m-%d}", "",
              "How often a strike k SD away was actually crossed, vs the model's normal-curve chance. "
              "Ratio above 1 = the model understates the chance of losing.", ""]
     try:
+        if card_only:
+            raise _Skip
         d = doge_daily(now, days, get)
         lines += section_prices("DOGE", "Coinbase DOGE-USD daily candles", d, [1, 3, 7], [1, 7, 30], "day")[0]
+    except _Skip:
+        pass
     except Exception as e:      # one source failing must not sink the rest
         log.warning("DOGE failed: %s", e)
         lines += ["## DOGE", "", f"failed: {e}", ""]
-    for coin in coins or []:   # other Kalshi crypto underlyings (kdata/underlying.CRYPTO), same tests as DOGE
+    if card_only and card is not None:
+        lines = lines[:4]
+    for coin in ([] if card_only else coins or []):   # other Kalshi crypto underlyings (kdata/underlying.CRYPTO), same tests as DOGE
         product = underlying.CRYPTO.get(coin, f"{coin}-USD")
         try:
             d = underlying.coinbase(product, 86400, now - timedelta(days=days), now, get)
@@ -266,6 +294,17 @@ def report(now: datetime, days: int, get=http.get, client=None, coins: list[str]
             lines += [f"## {coin}", "", f"failed: {e}", ""]
     if coins and coins_only:
         return "\n".join(lines)
+    if card is not None:
+        z = card_z(card)
+        lines += ["## Card spend (Carbon Arc monthly YoY)", "",
+                  f"{len(z):,} company-months; each month vs the average of the 3 before it, in SDs of the 12 before "
+                  "it (the screen's rest-of-month model before any days are in).", ""]
+        lines += table("Month vs strike k SD from the 3-month level", tail_rows(z, -z, "at"))
+        df_t = fit_t(z)
+        if df_t is not None:
+            lines += [f"Student-t fit: **{'normal' if math.isinf(df_t) else f'{df_t:g} degrees of freedom'}**.", ""]
+        if card_only:
+            return "\n".join(lines)
     try:
         w, src = wti_daily(now, get, client)
         if w is None or len(w) < MIN_WINDOW + 5:
@@ -299,9 +338,22 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="also write the report to this file")
     ap.add_argument("--coins", default="", help="also test these Kalshi crypto underlyings, e.g. BTC,ETH,SOL,XRP")
     ap.add_argument("--coins-only", action="store_true", help="with --coins: skip WTI and YouTube")
+    ap.add_argument("--card", action="store_true", help="also test card spend (Carbon Arc catalog for --date)")
+    ap.add_argument("--card-only", action="store_true", help="only the card spend test")
+    ap.add_argument("--date", help="Carbon Arc catalog date for --card (default today)")
     a = ap.parse_args(argv)
     coins = [c.strip().upper() for c in a.coins.split(",") if c.strip()]
-    text = report(datetime.now(timezone.utc), a.days, coins=coins, coins_only=a.coins_only)
+    card = None
+    if a.card or a.card_only:
+        from . import carbonarc, store
+        from .screen import load
+        from .snapshot import today_ny
+        dt = a.date or today_ny(datetime.now(timezone.utc))
+        card = load(store.partition("underlying/carbonarc", dt, name="prisms.parquet"), True)
+        if card is None:
+            card = carbonarc.prism_rows(carbonarc.catalog())
+    text = report(datetime.now(timezone.utc), a.days, coins=coins, coins_only=a.coins_only, card=card,
+                  card_only=a.card_only)
     if a.out:
         with open(a.out, "w") as f:
             f.write(text)
