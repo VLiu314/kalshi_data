@@ -145,7 +145,7 @@ jobs:
           python update.py settled --push | tee settled.md
           cat settled.md >> "$GITHUB_STEP_SUMMARY"
 
-      # Logs model odds vs prices on days 14-21 of the month (kdata/rain.py); places no bets. Last, and run even
+      # Logs model odds vs prices on days 1-21 of the month (kdata/rain.py); places no bets. Last, and run even
       # if an earlier step failed, so neither can cost the other a day.
       - name: Rain paper run
         if: ${{ !cancelled() && steps.plan.outputs.snapshot == 'true' }}

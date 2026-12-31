@@ -174,15 +174,16 @@ section, which drops the thin markets that only paid a few dollars.
 
 ## Monthly rain paper run (`update.py rain`)
 
-On days 14-21 of each month the daily workflow logs a model's odds against every open monthly rain market it can
+On days 1-21 of each month the daily workflow logs three models' odds against every open monthly rain market it can
 model, with the bid, ask, edge after fees and contracts available, to `paper/rain/dt=YYYY-MM-DD/part.parquet`
-(view `rain_paper`). **It places no bets and sends no email.** The model adds rain so far (NWS climate reports),
-the ECMWF 14-day ensemble and 1990-2025 rain for any days left; its parameters are frozen from the Dec 2026
-backtest. The pass rule is fixed in `kdata/rain.py`: at least 3c a contract after fees and a lower Brier score than
-Kalshi's.
+(view `rain_paper`). **It places no bets and sends no email.** The original model adds rain so far (NWS climate
+reports), the ECMWF 14-day ensemble and 1990-2025 rain for any days left. `p_yes_long` uses ECMWF's 46-day forecast for
+those later days, and `p_yes_ai` also mixes in ECMWF's AI ensemble; both come from dynamical.org's free archives. All
+settings are frozen (`rain_model.json`, `rain_extra.json`). The pass rule is fixed in `kdata/rain.py`: at least 3c a
+contract after fees and a lower Brier score than Kalshi's, with days 14-21 as the original model's test.
 
 ```bash
-python update.py rain --any-day            # try it on any day; uploads nothing
+python update.py rain --any-day            # try it after day 21 too; uploads nothing
 python update.py rain --score 2027-01      # after the month settles (needs the R2_* settings)
 ```
 

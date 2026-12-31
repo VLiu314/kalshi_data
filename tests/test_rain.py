@@ -90,6 +90,61 @@ def test_score_counts_each_market_once_and_applies_both_rules():
 
 
 def test_outside_the_window_does_nothing(monkeypatch, capsys):
-    monkeypatch.setattr(rain, "today_ny", lambda now=None: "2027-01-05")
+    monkeypatch.setattr(rain, "today_ny", lambda now=None: "2027-01-25")
     monkeypatch.setattr(rain, "forecast", lambda *a: pytest.fail("should not run"))
-    assert rain.main([]) == 0 and "nothing to do on day 5" in capsys.readouterr().out
+    assert rain.main([]) == 0 and "nothing to do on day 25" in capsys.readouterr().out
+
+
+def archive(hours, members=45, rate=1 / 3600):
+    """A fake dynamical.org store: every member rains `rate` mm/s times (member index + 1) everywhere."""
+    import xarray as xr
+    v = np.broadcast_to(rate * (np.arange(members) + 1.0)[None, None, :, None, None], (1, len(hours), members, 3, 4))
+    return xr.Dataset({"precipitation_surface": (("init_time", "lead_time", "ensemble_member", "latitude", "longitude"),
+                                                 v.copy())},
+                      coords={"init_time": [np.datetime64("2027-01-15", "ns")],
+                              "lead_time": np.array(hours, "timedelta64[h]").astype("timedelta64[ns]"),
+                              "latitude": [50.0, 40.0, 30.0], "longitude": [-120.0, -100.0, -90.0, -75.0]})
+
+
+def test_archive_rain_adds_up_rates_between_two_lead_times():
+    ds = archive([0, 3, 6, 12, 18, 24, 30])
+    got = rain.archive_rain(ds, date(2027, 1, 15), 6, 30)["SEA"]
+    assert np.allclose(got, 24 * np.arange(1, 46) / 25.4)          # 1 mm an hour for 24 hours, by member
+    with pytest.raises(ValueError, match="no 2027-01-16 run"):
+        rain.archive_rain(ds, date(2027, 1, 16), 6, 30)
+    with pytest.raises(ValueError, match="not available"):
+        rain.archive_rain(ds, date(2027, 1, 15), 6, 48)
+    ds["precipitation_surface"][0, 3] = np.nan
+    with pytest.raises(ValueError, match="incomplete"):
+        rain.archive_rain(ds, date(2027, 1, 15), 6, 30)
+
+
+def test_extra_forecasts_never_stop_the_original(monkeypatch):
+    def boom(name):
+        raise OSError("bucket is down")
+    monkeypatch.setattr(rain, "_open_archive", boom)
+    tail, ai, problems = rain.extra_forecasts(date(2027, 1, 5), 27)
+    assert tail is None and ai is None and len(problems) == 2
+    ms = [market(5)]
+    fc = {s: np.full(51, 6.0) for s in rain.params()["stations"]}
+    df, _ = rain.build(date(2027, 1, 5), ms, {ms[0]["ticker"]: book(0.40, 0.44)}, {"SEA": 2.0}, fc, NOW, tail, ai)
+    assert df["p_yes"].notna().all() and df["p_yes_long"].isna().all() and df["p_yes_ai"].isna().all()
+
+
+def test_tail_moves_only_the_new_versions():
+    ms, wet = [market(6)], {s: np.full(101, 9.0) for s in rain.params()["stations"]}
+    dry = {s: np.zeros(101) for s in wet}
+    fc = {s: np.full(51, 1.0) for s in wet}
+    a, b = (rain.build(date(2027, 1, 5), ms, {}, {"SEA": 1.0}, fc, NOW, t, fc)[0].iloc[0] for t in (wet, dry))
+    assert a["p_yes"] == b["p_yes"] and a["p_yes_long"] > b["p_yes_long"] + 0.3 and a["p_yes_ai"] > b["p_yes_ai"] + 0.3
+
+
+def test_as_version_picks_days_and_reworks_the_bet():
+    r = dict(ticker="A", station="A", p_yes=0.5, p_yes_long=0.8, p_yes_ai=np.nan, yes_bid=0.48, yes_ask=0.50, side=None,
+             price=None, edge=None, size_with_edge=0.0)
+    df = pd.DataFrame([r | {"date": "2027-01-05"}, r | {"date": "2027-01-15"}])
+    late = rain.as_version(df, "p_yes_long", rain.LATE)
+    assert list(late["date"]) == ["2027-01-15"] and late["side"].iloc[0] == "yes" and late["price"].iloc[0] == 0.5
+    assert rain.score(late, {"A": "yes"})["bets"] == 1
+    assert rain.score(rain.as_version(df, "p_yes", rain.LATE), {"A": "yes"})["bets"] == 0
+    assert rain.as_version(df, "p_yes_ai", rain.LATE).empty
