@@ -34,6 +34,7 @@ TABLES = {
     "discovery": "discovery/*/*.parquet",
     "settled": "settled/markets/*/*.parquet",
     "underlying": "underlying/bars/*/*.parquet",
+    "rain_paper": "paper/rain/*/*.parquet",
 }
 
 

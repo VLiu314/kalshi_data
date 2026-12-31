@@ -9,6 +9,7 @@
     python update.py carbonarc [--push]            # daily, before screen: Carbon Arc Prisms (card spend settlement data)
     python update.py revisions [--explore]        # how far Carbon Arc revises months after Kalshi settles
     python update.py portwatch [--push]            # daily, before screen: IMF PortWatch chokepoint transits (Hormuz etc.)
+    python update.py rain [--push]                 # daily, days 14-21: monthly rain paper run, logs odds, no bets
     python update.py calibrate [--out F]          # backtest: how often strikes k SD away were really crossed
     python update.py ranges [--sport nba --range 100-360]  # backtest: how often games land outside a wide range
     python update.py screen [--push]               # daily, after snapshot: email the 97c+ markets to watch today
@@ -34,6 +35,7 @@ COMMANDS = {
     "carbonarc": ("kdata.carbonarc", "main"),
     "revisions": ("kdata.revisions", "main"),
     "portwatch": ("kdata.portwatch", "main"),
+    "rain": ("kdata.rain", "main"),
     "query": ("kdata.db", "main"),
     "find": ("kdata.find", "main"),
     "smoke": ("kdata.smoke", "main"),

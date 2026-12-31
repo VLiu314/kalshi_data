@@ -50,7 +50,7 @@ kdata/
   find.py     keyword search over Kalshi's series, to grow the watchlist
   smoke.py    live end-to-end check, reported as markdown
 watchlist.toml  the series pulled every day
-update.py     entry point: snapshot | discover | settled | underlying | youtube | carbonarc | screen | query | find | smoke
+update.py     entry point: snapshot | discover | settled | underlying | youtube | carbonarc | rain | screen | query | find | smoke
 cloudflare/dispatch_worker.js  starts the daily workflow on time
 tests/        pytest; fixtures are shaped after Kalshi's documented responses
 ```
@@ -171,6 +171,20 @@ The screen's **CREDIT CARD SPEND** section lists card spend markets, any close d
 where the model gives the favorite at least 95% (`cc_min_model`) and the contracts up to 0.99 pay at least $10
 after fees (`min_profit`), biggest edge (model minus ask) first. `min_profit` also applies to the main watchlist
 section, which drops the thin markets that only paid a few dollars.
+
+## Monthly rain paper run (`update.py rain`)
+
+On days 14-21 of each month the daily workflow logs a model's odds against every open monthly rain market it can
+model, with the bid, ask, edge after fees and contracts available, to `paper/rain/dt=YYYY-MM-DD/part.parquet`
+(view `rain_paper`). **It places no bets and sends no email.** The model adds rain so far (NWS climate reports),
+the ECMWF 14-day ensemble and 1990-2025 rain for any days left; its parameters are frozen from the Dec 2026
+backtest. The pass rule is fixed in `kdata/rain.py`: at least 3c a contract after fees and a lower Brier score than
+Kalshi's.
+
+```bash
+python update.py rain --any-day            # try it on any day; uploads nothing
+python update.py rain --score 2027-01      # after the month settles (needs the R2_* settings)
+```
 
 ## Sports range bets (`update.py ranges`)
 
