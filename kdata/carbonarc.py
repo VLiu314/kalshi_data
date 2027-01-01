@@ -359,7 +359,7 @@ def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.Data
     loss chance floored at how often past months moved that far (tails.CARD)."""
     from . import tails
     df = markets.copy()
-    for c in ("cc_line", "p_fav", "p_curve", "basis", "cc_days"):
+    for c in ("cc_line", "p_fav", "p_curve", "basis", "cc_days", "cc_proj", "cc_sd", "cc_cut"):
         if c not in df:
             df[c] = None
     if prisms is None or prisms.empty or df.empty or "rules_primary" not in df:
@@ -414,6 +414,7 @@ def annotate(markets: pd.DataFrame, prisms: pd.DataFrame | None, arrays: pd.Data
         adj = final - cut if cut is not None else final
         sd_adj = math.hypot(sd, extra_sd) if sd else sd
         line += f", projected final {adj:.1f}" + (f" ({why})" if cut is not None else "")
+        df.at[i, "cc_proj"], df.at[i, "cc_sd"], df.at[i, "cc_cut"] = adj, sd_adj, cut
         df.at[i, "basis"] = (f"proj {adj:.1f}" + (f" ± {sd_adj:.1f}" if sd_adj else "")
                              + f" ({p0['days_known']}/{p0['days']} days in)")
         fav = m.get("fav_side")
