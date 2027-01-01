@@ -145,6 +145,15 @@ jobs:
           python update.py settled --push | tee settled.md
           cat settled.md >> "$GITHUB_STEP_SUMMARY"
 
+      # Logs the card spend model's odds vs that morning's prices for every open card spend market
+      # (kdata/cardpaper.py); places no bets. Needs the snapshot and the Carbon Arc step, run even if the screen failed.
+      - name: Card spend paper run
+        if: ${{ !cancelled() && steps.plan.outputs.snapshot == 'true' }}
+        run: |
+          set -o pipefail
+          python update.py cardpaper --push | tee cardpaper.md
+          cat cardpaper.md >> "$GITHUB_STEP_SUMMARY"
+
       # Logs model odds vs prices on days 1-21 of the month (kdata/rain.py); places no bets. Last, and run even
       # if an earlier step failed, so neither can cost the other a day.
       - name: Rain paper run
