@@ -244,11 +244,13 @@ def summary(day: str, df: pd.DataFrame, seen: set[str]) -> list[str]:
              f"months: {', '.join(sorted(df['month'].unique())) if len(df) else '-'}."]
     picks = df[df["side"].notna()] if len(df) else df
     if len(picks):
-        lines += ["", "| Market | Side | Price | Model | Edge | Days in | New? |", "| --- | --- | --- | --- | --- | --- | --- |"]
+        lines += ["", "| Market | Side | Price | Model | Edge | Projection | Days in | New? |",
+                  "| --- | --- | --- | --- | --- | --- | --- | --- |"]
         for x in picks.sort_values("edge", ascending=False).itertuples():
             win = x.p_yes if x.side == "yes" else 1 - x.p_yes
             lines.append(f"| {x.ticker} | {x.side.upper()} | {x.price:.2f} | {win:.2f} | {100 * x.edge:+.1f}c | "
-                         f"{x.days_known}/{x.days} | {'' if x.ticker in seen else 'new'} |")
+                         f"{x.proj:.1f} ± {x.sd:.1f} vs {x.strike:g} | {x.days_known}/{x.days} | "
+                         f"{'' if x.ticker in seen else 'new'} |")
     else:
         lines += ["", f"No market has an edge of {100 * MIN_EDGE:.0f}c or more with {MIN_DAYS}+ days in."]
     return lines
